@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="theme-color" content="#040912">
+  <title>OrbitStrike</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div id="gameRoot">
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- Title Screen Overlay (floats over live animated space canvas) -->
+    <section id="titleOverlay" class="overlay-screen" aria-label="OrbitStrike title screen">
+      <div class="title-card">
+        <div class="title-eyebrow">ORBIT COMMAND · SECTORS A-1 – A-4</div>
+        <h1 class="title-logo">ORBIT<span>STRIKE</span></h1>
+        <p class="title-sub">Deep-space combat, jump gates &amp; fleet progression</p>
+        <div id="titleSaveChip" class="save-chip hidden"></div>
+        <div class="title-actions">
+          <button id="launchBtn" class="btn-primary" type="button">LAUNCH</button>
+          <button id="titleAudioBtn" class="btn-ghost" type="button">AUDIO: ON</button>
+        </div>
+        <div class="title-hints">
+          <span>Touch: Joystick · Tap space to fly · Hold LOCK to aim</span>
+          <span>Keyboard: WASD · Space · Tab · 1-4 Ammo · E Rocket · J Jump · Shift Boost · C Missions · P Profile</span>
+          <span>Pause menu: RIFT TRIALS endless survival · local best scores saved</span>
+        </div>
+      </div>
+      <div class="title-version">v2.4.0 · OFFLINE</div>
+    </section>
+
+    <!-- In-Game HUD -->
+    <div id="hud" class="hud hidden" aria-hidden="true">
+      <!-- Top-Left Pilot Telemetry -->
+      <header class="hud-top-left">
+        <div class="hud-panel telemetry-panel">
+          <div class="brand-row">
+            <span class="brand-name">ORBITSTRIKE</span>
+            <span id="sectorBadge" class="sector-badge">A-1</span>
+            <span id="shipNameBadge" class="ship-badge">VIPER</span>
+            <span id="droneBadge" class="drone-badge hidden">DRONE</span>
+          </div>
+          <div class="bars-grid">
+            <div class="stat-bar">
+              <div class="stat-bar-head"><span>HULL</span><span id="hullText">120/120</span></div>
+              <div class="bar-track"><i id="hullBar" class="bar-fill hull"></i></div>
+            </div>
+            <div class="stat-bar">
+              <div class="stat-bar-head"><span>SHIELD</span><span id="shieldText">80/80</span></div>
+              <div class="bar-track"><i id="shieldBar" class="bar-fill shield"></i></div>
+            </div>
+          </div>
+          <div class="economy-row">
+            <span class="econ-item credits"><i class="dot-gold"></i><strong id="creditsText">1,500</strong></span>
+            <span class="econ-item level"><strong id="levelText">LVL 1</strong><span id="rankText">Cadet</span></span>
+            <span id="coordsText" class="econ-coords">2400:2400</span>
+          </div>
+          <div class="xp-track"><i id="xpBar" class="xp-fill"></i></div>
+        </div>
+        <button id="missionTracker" class="mission-tracker hud-panel" type="button" aria-label="Open mission log">
+          <span class="mt-head">
+            <i class="mt-dot"></i>
+            <span id="missionTrackLabel" class="mt-label">COMBAT CONTRACT</span>
+            <strong id="missionTrackCount" class="mt-count">1/5</strong>
+          </span>
+          <span id="missionTrackTitle" class="mt-title">First Blood</span>
+          <span class="mt-progress"><i id="missionTrackBar" class="mt-progress-fill"></i></span>
+          <span class="mt-foot">
+            <span id="missionTrackObjective" class="mt-objective">Destroy 5 Skimmers</span>
+            <span id="missionTrackPct" class="mt-pct">0/5</span>
+          </span>
+        </button>
+        <div id="riftHud" class="hud-panel rift-hud hidden" aria-live="polite">
+          <div class="rift-hud-head">
+            <i class="rift-dot"></i>
+            <span>RIFT TRIALS</span>
+            <strong id="riftHudWave">WAVE 1</strong>
+          </div>
+          <div class="rift-hud-score">
+            <span>SCORE</span>
+            <strong id="riftHudScore">0</strong>
+            <span id="riftHudBest" class="rift-hud-best">BEST 0</span>
+          </div>
+          <div class="rift-hud-foot">
+            <span id="riftHudStatus">SURVIVE THE WAVES</span>
+            <span id="riftHudKills">0 KILLS</span>
+          </div>
+        </div>
+        <div id="statusPill" class="status-pill hidden">SAFE ZONE</div>
+      </header>
+
+      <!-- Top-Center Locked Target Card -->
+      <div id="targetCard" class="hud-panel target-card hidden">
+        <div class="target-head">
+          <span id="targetDot" class="target-dot"></span>
+          <span id="targetName" class="target-name">SKIMMER</span>
+          <span id="targetDist" class="target-dist">240m</span>
+          <button id="clearTargetBtn" class="icon-mini-btn" type="button" aria-label="Clear target">✕</button>
+        </div>
+        <div class="bar-track thin"><i id="targetShieldBar" class="bar-fill shield"></i></div>
+        <div class="bar-track thin"><i id="targetHullBar" class="bar-fill enemy"></i></div>
+      </div>
+
+      <!-- Sector Boss Bar -->
+      <div id="bossBar" class="hud-panel boss-bar hidden" aria-live="polite">
+        <div class="boss-head">
+          <span id="bossName" class="boss-name">SHARD WARDEN</span>
+          <span id="bossPhase" class="boss-phase">PHASE 1 · CRYSTAL SHELL</span>
+        </div>
+        <div class="bar-track"><i id="bossShieldBar" class="bar-fill shield"></i></div>
+        <div class="bar-track boss-hull-track"><i id="bossHullBar" class="bar-fill boss-hull"></i></div>
+      </div>
+
+      <!-- Top-Right Minimap & Action Icons -->
+      <aside class="hud-top-right">
+        <div class="hud-panel minimap-panel">
+          <canvas id="minimapCanvas" width="144" height="144" aria-label="Sector minimap"></canvas>
+        </div>
+        <div class="quick-buttons">
+          <button id="hangarBtn" class="hud-btn" type="button">HANGAR</button>
+          <button id="profileBtn" class="hud-btn icon-btn profile-btn" type="button" aria-label="Open pilot profile">PILOT<i id="profileReadyDot" class="profile-ready-dot hidden"></i></button>
+          <button id="audioBtn" class="hud-btn icon-btn" type="button" aria-label="Toggle audio">SFX</button>
+          <button id="menuBtn" class="hud-btn icon-btn" type="button" aria-label="Open menu">☰</button>
+        </div>
+      </aside>
+
+      <!-- Bottom-Center Laser Ammo Quick-Switch Bar -->
+      <div id="ammoStrip" class="ammo-strip" role="group" aria-label="Laser ammunition selector">
+        <button class="ammo-pill active" type="button" data-ammo-id="x1"><span class="ammo-code">x1</span><span class="ammo-qty">∞</span></button>
+        <button class="ammo-pill" type="button" data-ammo-id="x2"><span class="ammo-code">x2</span><span class="ammo-qty">200</span></button>
+        <button class="ammo-pill" type="button" data-ammo-id="x3"><span class="ammo-code">x3</span><span class="ammo-qty">75</span></button>
+        <button class="ammo-pill" type="button" data-ammo-id="sab"><span class="ammo-code">SAB</span><span class="ammo-qty">100</span></button>
+      </div>
+
+      <!-- Contextual Jump Gate Button -->
+      <button id="jumpGateBtn" class="jump-gate-btn hidden" type="button">JUMP -> A-2</button>
+
+      <div id="hazardBanner" class="hazard-banner hidden" role="status" aria-live="polite">
+        <span id="hazardBannerText">SECTOR HAZARD</span>
+      </div>
+
+      <!-- Toast Notifications -->
+      <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+
+      <!-- Bottom-Left Virtual Analog Joystick -->
+      <div class="controls-left">
+        <div id="joystick" class="joystick" aria-label="Flight joystick">
+          <div class="joystick-ring"></div>
+          <div id="joystickKnob" class="joystick-knob"></div>
+        </div>
+      </div>
+
+      <!-- Bottom-Right Tactical Action Cluster -->
+      <div class="controls-right">
+        <button id="boostBtn" class="action-btn secondary boost-btn" type="button" aria-label="Afterburner boost">
+          <svg class="cd-ring" viewBox="0 0 64 64"><circle class="cd-bg" cx="32" cy="32" r="29"></circle><circle id="boostCdArc" class="cd-fg" cx="32" cy="32" r="29"></circle></svg>
+          <span class="action-label">BOOST</span>
+        </button>
+        <button id="rocketBtn" class="action-btn secondary rocket-btn" type="button" aria-label="Fire plasma rocket">
+          <svg class="cd-ring" viewBox="0 0 64 64"><circle class="cd-bg" cx="32" cy="32" r="29"></circle><circle id="rocketCdArc" class="cd-fg amber" cx="32" cy="32" r="29"></circle></svg>
+          <span class="action-label">RKT</span>
+        </button>
+        <button id="fireBtn" class="action-btn fire-btn" type="button" aria-label="Toggle laser fire">
+          <span class="fire-icon">✦</span>
+          <span class="action-label">FIRE</span>
+        </button>
+        <button id="lockBtn" class="action-btn lock-btn" type="button" aria-label="Tap to lock nearest enemy or hold and drag to aim">
+          <svg class="reticle-svg" viewBox="0 0 48 48" aria-hidden="true">
+            <circle cx="24" cy="24" r="14"></circle>
+            <circle cx="24" cy="24" r="5"></circle>
+            <path d="M24 3v9M24 36v9M3 24h9M36 24h9"></path>
+          </svg>
+          <span class="action-label">LOCK</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Rift Trials Result Overlay -->
+    <div id="riftOverlay" class="overlay-screen hidden" role="dialog" aria-modal="true" aria-labelledby="riftResultTitle">
+      <div class="modal-card compact-card rift-result-card">
+        <div id="riftResultEyebrow" class="modal-eyebrow">RIFT TRIAL COMPLETE</div>
+        <h2 id="riftResultTitle" class="modal-title">TRIAL ENDED</h2>
+        <div class="rift-result-score-wrap">
+          <span class="rift-result-score-label">FINAL SCORE</span>
+          <strong id="riftResultScore" class="rift-result-score">0</strong>
+          <span id="riftResultBadge" class="rift-result-badge hidden">NEW BEST</span>
+        </div>
+        <div class="rift-result-grid">
+          <div class="rift-result-stat"><span>WAVES CLEARED</span><strong id="riftResultWave">0</strong></div>
+          <div class="rift-result-stat"><span>HOSTILES DOWN</span><strong id="riftResultKills">0</strong></div>
+          <div class="rift-result-stat"><span>RUN TIME</span><strong id="riftResultTime">0:00</strong></div>
+          <div class="rift-result-stat"><span>LOCAL BEST</span><strong id="riftResultBest">0</strong></div>
+        </div>
+        <p id="riftResultSummary" class="modal-text"></p>
+        <div class="rift-result-actions">
+          <button id="riftRetryBtn" class="btn-primary" type="button">RETRY TRIAL</button>
+          <button id="riftLeaveBtn" class="btn-ghost" type="button">RETURN</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Ship Destroyed / Recovery Countdown Overlay -->
+    <div id="recoveryOverlay" class="overlay-screen hidden">
+      <div class="modal-card compact-card">
+        <div class="modal-eyebrow danger">HULL BREACHED</div>
+        <h2 class="modal-title">SHIP DESTROYED</h2>
+        <p class="modal-text">Emergency jump back to Sector A-1 Base in <strong id="recoveryCount">3</strong>s</p>
+        <p class="modal-hint">Credits, XP, ships and upgrades are preserved.</p>
+      </div>
+    </div>
+
+    <!-- Hangar Modal -->
+    <div id="hangarModal" class="modal-backdrop hangar-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="hangarTitle">
+      <div class="hangar-panel">
+        <header class="hangar-head">
+          <div class="hangar-title-group">
+            <div class="modal-eyebrow hangar-eyebrow">SECTOR A-1 · FLEET BAY</div>
+            <h2 id="hangarTitle" class="modal-title">HANGAR</h2>
+          </div>
+          <div class="hangar-tabs" role="tablist">
+            <button id="tabShips" class="tab-btn active" type="button" role="tab" aria-selected="true">SHIPS</button>
+            <button id="tabUpgrades" class="tab-btn" type="button" role="tab" aria-selected="false">UPGRADES</button>
+            <button id="tabAmmo" class="tab-btn" type="button" role="tab" aria-selected="false">AMMO</button>
+            <button id="tabModules" class="tab-btn" type="button" role="tab" aria-selected="false">MODULES</button>
+          </div>
+          <div class="hangar-balance">
+            <i class="dot-gold"></i>
+            <strong id="hangarCredits">1,500</strong>
+            <span>CR</span>
+          </div>
+          <button id="closeHangarBtn" class="hud-btn close-btn" type="button">CLOSE</button>
+        </header>
+        <div id="hangarBody" class="hangar-body">
+          <div id="hangarMessage" class="hangar-message" aria-live="polite"></div>
+          <div id="hangarShipsView" class="hangar-grid"></div>
+          <div id="hangarUpgradesView" class="upgrades-grid hidden"></div>
+          <div id="hangarAmmoView" class="upgrades-grid hidden"></div>
+          <div id="hangarModulesView" class="module-hangar hidden"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Mission Log Modal -->
+    <div id="missionsModal" class="modal-backdrop hangar-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="missionsTitle">
+      <div class="hangar-panel missions-panel">
+        <header class="hangar-head missions-head">
+          <div class="hangar-title-group">
+            <div class="modal-eyebrow hangar-eyebrow">CONTRACT NETWORK</div>
+            <h2 id="missionsTitle" class="modal-title">MISSIONS</h2>
+          </div>
+          <div id="missionsTabs" class="hangar-tabs mission-tabs" role="tablist"></div>
+          <div class="hangar-balance mission-balance" title="Contracts claimed">
+            <strong id="missionsTotal">0/20</strong>
+            <span>DONE</span>
+          </div>
+          <button id="closeMissionsBtn" class="hud-btn close-btn" type="button">CLOSE</button>
+        </header>
+        <div id="missionsBody" class="hangar-body missions-body">
+          <div id="missionsMessage" class="hangar-message" aria-live="polite"></div>
+          <div id="missionsContent"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Pilot Profile Modal -->
+    <div id="profileModal" class="modal-backdrop hangar-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="profileModalTitle">
+      <div class="hangar-panel profile-panel">
+        <header class="hangar-head profile-head">
+          <div class="hangar-title-group">
+            <div class="modal-eyebrow hangar-eyebrow">PILOT DOSSIER</div>
+            <h2 id="profileModalTitle" class="modal-title">PROFILE</h2>
+          </div>
+          <div id="profileTabs" class="hangar-tabs profile-tabs" role="tablist">
+            <button class="tab-btn profile-tab active" type="button" role="tab" data-profile-tab="pilot" aria-selected="true">PILOT</button>
+            <button class="tab-btn profile-tab" type="button" role="tab" data-profile-tab="awards" aria-selected="false">AWARDS<i id="profileAwardsDot" class="tab-ready-dot hidden"></i></button>
+            <button class="tab-btn profile-tab" type="button" role="tab" data-profile-tab="titles" aria-selected="false">TITLES</button>
+          </div>
+          <div class="hangar-balance profile-balance" title="Achievements claimed">
+            <strong id="profileTotal">0/35</strong>
+            <span>AWARDS</span>
+          </div>
+          <button id="closeProfileBtn" class="hud-btn close-btn" type="button">CLOSE</button>
+        </header>
+        <div id="profileBody" class="hangar-body profile-body">
+          <div id="profileMessage" class="hangar-message" aria-live="polite"></div>
+          <div id="profileContent"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Pause / Menu Modal -->
+    <div id="pauseModal" class="modal-backdrop modal-sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pauseTitle">
+      <div class="pause-panel">
+        <header class="hangar-head pause-head">
+          <div class="hangar-title-group">
+            <div class="modal-eyebrow hangar-eyebrow">FLIGHT COMPUTER</div>
+            <h2 id="pauseTitle" class="modal-title">PAUSED</h2>
+          </div>
+          <button id="pauseCloseBtn" class="hud-btn close-btn" type="button">CLOSE</button>
+        </header>
+        <div id="pauseBody" class="pause-body">
+          <div id="pauseSectorMap" class="sector-map-strip" aria-label="Sector network map"></div>
+          <div id="pauseStats" class="pause-stats"></div>
+          <div class="menu-grid">
+            <button id="resumeBtn" class="btn-primary menu-span-2" type="button">RESUME</button>
+            <div class="menu-row-4">
+              <button id="pauseHangarBtn" class="btn-ghost" type="button">HANGAR</button>
+              <button id="pauseMissionsBtn" class="btn-ghost" type="button">MISSIONS</button>
+              <button id="pauseProfileBtn" class="btn-ghost" type="button">PROFILE</button>
+              <button id="returnBaseBtn" class="btn-ghost" type="button">BASE</button>
+            </div>
+            <button id="pauseRiftBtn" class="btn-ghost menu-span-2 rift-menu-btn" type="button">RIFT TRIALS</button>
+            <button id="pauseJoystickBtn" class="btn-ghost" type="button">JOYSTICK: MEDIUM</button>
+            <button id="pauseLeftHandBtn" class="btn-ghost" type="button">LEFT-HANDED: OFF</button>
+            <button id="pauseAudioBtn" class="btn-ghost" type="button">AUDIO: ON</button>
+            <button id="pauseHapticsBtn" class="btn-ghost" type="button">HAPTICS: ON</button>
+            <button id="openResetBtn" class="btn-danger-ghost menu-span-2" type="button">RESET PROGRESS</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Reset Confirmation Modal -->
+    <div id="resetModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="resetTitle">
+      <div class="modal-card compact-card">
+        <div class="modal-eyebrow danger">WARNING</div>
+        <h2 id="resetTitle" class="modal-title">RESET PROGRESS?</h2>
+        <p class="modal-text">This permanently clears your local save: credits, level, ships, upgrades and position.</p>
+        <div class="confirm-row">
+          <button id="cancelResetBtn" class="btn-ghost flex-1" type="button">CANCEL</button>
+          <button id="confirmResetBtn" class="btn-danger flex-1" type="button">RESET ALL</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/config.js"></script>
+  <script src="js/missions.js"></script>
+  <script src="js/achievements.js"></script>
+  <script src="js/storage.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/renderer.js"></script>
+  <script src="js/game.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
