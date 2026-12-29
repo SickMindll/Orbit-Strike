@@ -61,8 +61,8 @@
         paused: false,
         time: 0,
         sectorId: s.sectorId || C.WORLD.defaultSectorId,
-        camX: C.WORLD.baseX - this.viewW / 2,
-        camY: C.WORLD.baseY - this.viewH / 2,
+        camX: C.WORLD.baseX - this.viewW / (C.WORLD.cameraZoom || 1) / 2,
+        camY: C.WORLD.baseY - this.viewH / (C.WORLD.cameraZoom || 1) / 2,
         credits: s.credits,
         xp: s.xp,
         kills: s.kills,
@@ -70,8 +70,10 @@
         activeShipId: s.activeShipId,
         ownedShipIds: s.ownedShipIds.slice(),
         activeAmmoId: s.activeAmmoId || C.DEFAULT_AMMO_ID,
-        ammo: Object.assign({ x2: 0, x3: 0, sab: 0 }, s.ammo),
+        rsbReturnAmmoId: s.rsbReturnAmmoId || null,
+        ammo: Object.assign({ x2: 0, x3: 0, x4: 0, x6: 0, sab: 0 }, s.ammo),
         upgrades: Object.assign({}, s.upgrades),
+        droneMode: s.droneMode === "collect" || s.droneMode === "repair" ? s.droneMode : "combat",
         modules: loadedModules,
         moduleLoadouts: loadedLoadouts,
         nextModuleUid: loadedNextModuleUid,
@@ -126,7 +128,12 @@
           angle: -Math.PI / 2,
           cooldown: 0.45,
           fireFlash: 0,
-          active: false
+          active: false,
+          fetching: false,
+          fetchKind: null,
+          fetchX: 0,
+          fetchY: 0,
+          repairing: false
         },
         hazard: {
           type: null,
@@ -153,9 +160,10 @@
         boostTimer: 0,
         boostCooldown: 0,
         rocketCooldown: 0,
+        rsbCooldown: 0,
         invulnTimer: 0,
         respawnTimer: 0,
-        aim: { active: false, angle: -Math.PI / 2, candidate: null },
+        aim: { active: false, angle: -Math.PI / 2, candidate: null, fade: 0 },
         enemies: [],
         ores: [],
         cargoBoxes: [],
@@ -165,7 +173,11 @@
         rockets: [],
         particles: [],
         shockwaves: [],
-        floaters: []
+        floaters: [],
+        hitMarkers: [],
+        killFeed: [],
+        killFeedSeq: 0,
+        vitalWarn: { hullClock: 0, shieldClock: 0 }
       };
 
       Audio.setEnabled(this.state.settings.audio);
@@ -180,6 +192,7 @@
 
       this.npcSerial = 0;
       this.rafId = null;
+      this.saveDisabled = false;
       this.lastFrame = 0;
       this.uiTimer = 0;
       this.saveTimer = 0;
@@ -218,6 +231,11 @@
       d.cooldown = 0.45;
       d.fireFlash = 0;
       d.active = !!s.stats.droneActive;
+      d.fetching = false;
+      d.fetchKind = null;
+      d.fetchX = 0;
+      d.fetchY = 0;
+      d.repairing = false;
     }
 
     resetHazards(delay) {
@@ -420,7 +438,7 @@
           hz.phase = "idle";
           hz.type = null;
           hz.banner = "";
-          hz.timer = rand(6, 10);
+          hz.timer = rand(25, 40);
         }
         return;
       }
@@ -431,7 +449,7 @@
           const def = C.HAZARDS[type];
           hz.index = (hz.index + 1) % list.length;
           if (!def) {
-            hz.timer = 12;
+            hz.timer = 35;
             return;
           }
           hz.type = type;
@@ -451,7 +469,7 @@
         hz.phase = "idle";
         hz.type = null;
         hz.banner = "";
-        hz.timer = 8;
+        hz.timer = 35;
         return;
       }
       hz.timer -= dt;
@@ -548,6 +566,9 @@
       s.particles.length = 0;
       s.shockwaves.length = 0;
       s.floaters.length = 0;
+      if (Array.isArray(s.hitMarkers)) s.hitMarkers.length = 0; else s.hitMarkers = [];
+      if (Array.isArray(s.killFeed)) s.killFeed.length = 0; else s.killFeed = [];
+      s.vitalWarn = { hullClock: 0, shieldClock: 0 };
       if (Array.isArray(s.hazards)) s.hazards.length = 0;
       s.hazard = { type: null, phase: "idle", timer: 999, duration: 0, tick: 0, index: 0, banner: "", flash: 0 };
       s.target = null;
@@ -556,10 +577,12 @@
       s.activeGate = null;
       s.aim.active = false;
       s.aim.candidate = null;
+      s.aim.fade = 0;
       this.prevGateId = null;
       s.boostTimer = 0;
       s.boostCooldown = 0;
       s.rocketCooldown = 0;
+      s.rsbCooldown = 0;
       s.fireClock = 0;
       s.respawnTimer = 0;
       s.invulnTimer = 2.4;
@@ -651,6 +674,9 @@
       s.particles.length = 0;
       s.shockwaves.length = 0;
       s.floaters.length = 0;
+      if (Array.isArray(s.hitMarkers)) s.hitMarkers.length = 0; else s.hitMarkers = [];
+      if (Array.isArray(s.killFeed)) s.killFeed.length = 0; else s.killFeed = [];
+      s.vitalWarn = { hullClock: 0, shieldClock: 0 };
       s.target = null;
       s.firing = false;
       s.dest = null;
@@ -665,6 +691,7 @@
       s.boostTimer = 0;
       s.boostCooldown = 0;
       s.rocketCooldown = 0;
+      s.rsbCooldown = 0;
       s.respawnTimer = 0;
       if (restoreOrigin && origin && C.SECTORS[origin.sectorId]) {
         s.sectorId = origin.sectorId;
@@ -1021,6 +1048,96 @@
       return true;
     }
 
+    collectOrePickup(index) {
+      const s = this.state;
+      const ore = s.ores[index];
+      if (!ore) return false;
+      s.ores.splice(index, 1);
+      const p = s.player;
+      if (ore.type.shieldRestore > 0) {
+        p.shield = Math.min(s.stats.maxShield, p.shield + s.stats.maxShield * ore.type.shieldRestore);
+        Audio.pickupEnergy();
+        this.emitFloater(ore.x, ore.y, `+SHD +${ore.type.credits} CR`, ore.type.color);
+      } else {
+        Audio.pickupOre();
+        this.emitFloater(ore.x, ore.y, `+${ore.type.credits} CR`, ore.type.color);
+      }
+      this.haptic(12);
+      Achievements.recordOre(this.state.career, ore.type.id);
+      this.trackMissionEvent({ type: "ore", ore: ore.type.id });
+      this.addRewards(ore.type.credits, ore.type.xp);
+      this.refreshAchievements();
+      const sector = this.getCurrentSector();
+      const epoch = this.sectorEpoch;
+      setTimeout(() => {
+        if (this.sectorEpoch !== epoch) return;
+        if (this.state.ores.length < sector.oreCount) this.spawnOre();
+      }, 4500);
+      return true;
+    }
+
+    collectCargoPickup(index) {
+      const s = this.state;
+      const box = s.cargoBoxes[index];
+      if (!box) return false;
+      s.cargoBoxes.splice(index, 1);
+      Audio.pickupCargo();
+      this.haptic(16);
+      let ammoNote = "";
+      if (box.bonusAmmo && C.AMMO_TYPES[box.bonusAmmo.id]) {
+        const aid = box.bonusAmmo.id;
+        const aqty = box.bonusAmmo.qty;
+        s.ammo[aid] = Math.min(999999, (s.ammo[aid] || 0) + aqty);
+        ammoNote = ` · +${aqty} ${C.AMMO_TYPES[aid].label}`;
+      }
+      Achievements.recordCargo(this.state.career);
+      this.trackMissionEvent({ type: "cargo" });
+      this.addRewards(box.credits, box.xp);
+      this.emitFloater(box.x, box.y, `+${box.credits} CR${ammoNote}`, "#ffe285");
+      this.toast(`CARGO +${box.credits} CR · +${box.xp} XP${ammoNote}`, "gold");
+      this.refreshAchievements();
+      return true;
+    }
+
+    findDroneSalvage(x, y, range) {
+      const s = this.state;
+      if (!(range > 0)) return null;
+      const scan = (list, kind) => {
+        if (!Array.isArray(list)) return null;
+        let best = null;
+        let bestD = range;
+        for (const obj of list) {
+          if (!obj) continue;
+          if (kind !== "ore" && obj.life !== undefined && obj.life <= 0) continue;
+          const dd = dist(x, y, obj.x, obj.y);
+          if (dd <= bestD) {
+            bestD = dd;
+            best = { kind, obj };
+          }
+        }
+        return best;
+      };
+      return scan(s.moduleDrops, "module") || scan(s.cargoBoxes, "cargo") || scan(s.ores, "ore");
+    }
+
+    collectDroneSalvage(pickup) {
+      const s = this.state;
+      if (!pickup || !pickup.obj) return false;
+      if (pickup.kind === "module") {
+        const idx = s.moduleDrops.indexOf(pickup.obj);
+        return idx >= 0 ? this.collectModuleDrop(pickup.obj, idx) : false;
+      }
+      if (pickup.kind === "cargo") {
+        const idx = s.cargoBoxes.indexOf(pickup.obj);
+        return idx >= 0 ? this.collectCargoPickup(idx) : false;
+      }
+      if (pickup.kind === "ore") {
+        const idx = s.ores.indexOf(pickup.obj);
+        return idx >= 0 ? this.collectOrePickup(idx) : false;
+      }
+      return false;
+    }
+
     equipModule(uid, slot) {
       const item = this.getModuleByUid(uid);
       if (!item) {
@@ -1133,9 +1250,15 @@
       this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     }
 
+    getCameraWorldView() {
+      const zoom = C.WORLD.cameraZoom || 1;
+      return { zoom, width: this.viewW / zoom, height: this.viewH / zoom };
+    }
+
     snapCamera() {
-      this.state.camX = clamp(this.state.player.x - this.viewW / 2, 0, Math.max(0, C.WORLD.width - this.viewW));
-      this.state.camY = clamp(this.state.player.y - this.viewH / 2, 0, Math.max(0, C.WORLD.height - this.viewH));
+      const view = this.getCameraWorldView();
+      this.state.camX = clamp(this.state.player.x - view.width / 2, 0, Math.max(0, C.WORLD.width - view.width));
+      this.state.camY = clamp(this.state.player.y - view.height / 2, 0, Math.max(0, C.WORLD.height - view.height));
     }
 
     startLoop() {
@@ -1298,12 +1421,15 @@
       this.state.particles.length = 0;
       this.state.shockwaves.length = 0;
       this.state.floaters.length = 0;
+      if (Array.isArray(this.state.hitMarkers)) this.state.hitMarkers.length = 0; else this.state.hitMarkers = [];
+      if (Array.isArray(this.state.killFeed)) this.state.killFeed.length = 0; else this.state.killFeed = [];
+      this.state.vitalWarn = { hullClock: 0, shieldClock: 0 };
       this.state.target = null;
       this.state.firing = false;
       this.state.dest = null;
       this.state.activeGate = null;
       this.prevGateId = null;
-      this.resetHazards(rand(7, 11));
+      this.resetHazards(rand(25, 40));
 
       for (const [id, count] of Object.entries(sector.spawnCounts)) {
         for (let i = 0; i < count; i++) {
@@ -1332,6 +1458,7 @@
       this.state.player.vx = 0;
       this.state.player.vy = 0;
       this.state.invulnTimer = 3.0;
+      this.state.rsbCooldown = 0;
       this.resetDronePosition();
       this.state.warpFlash = 1.0;
       this.state.warpColor = gate.color;
@@ -1377,16 +1504,74 @@
       this.state.shockwaves.push({ x, y, r0, r1, color, life, maxLife: life });
     }
 
-    emitFloater(x, y, text, color) {
+    emitFloater(x, y, text, color, opts) {
+      const o = opts || {};
+      const kind = o.kind || "text";
+      const spread = o.spread == null ? 12 : o.spread;
+      const life = o.life || 0.95;
       this.state.floaters.push({
-        x: x + rand(-12, 12),
-        y: y + rand(-10, 4),
-        vy: -36,
+        x: x + (o.offsetX != null ? o.offsetX : rand(-spread, spread)),
+        y: y + (o.offsetY != null ? o.offsetY : rand(-10, 4)),
+        vy: o.vy != null ? o.vy : -36,
         text,
         color,
-        life: 0.95,
-        maxLife: 0.95
+        kind,
+        size: o.size || (kind === "damage" ? 13.5 : 12),
+        life,
+        maxLife: life
       });
+    }
+
+    emitDamageNumber(x, y, amount, kind, opts) {
+      const value = Math.max(1, Math.round(amount));
+      const shield = kind === "shield";
+      this.emitFloater(x, y, `${shield ? "SHD" : "HULL"} -${value}`, shield ? "#78e6ff" : "#ff916b", {
+        kind: "damage",
+        spread: opts && opts.spread != null ? opts.spread : 9,
+        offsetX: opts && opts.offsetX,
+        offsetY: opts && opts.offsetY,
+        vy: opts && opts.vy != null ? opts.vy : -46,
+        life: opts && opts.life ? opts.life : 0.85,
+        size: opts && opts.size ? opts.size : shield ? 13 : 13.5
+      });
+    }
+
+    emitHitMarker(x, y, shieldHit, hullHit, lethal, opts) {
+      const o = opts || {};
+      if (!Array.isArray(this.state.hitMarkers)) this.state.hitMarkers = [];
+      const life = o.life || 0.22;
+      this.state.hitMarkers.push({
+        x,
+        y,
+        shield: !!shieldHit,
+        hull: !!hullHit,
+        lethal: !!lethal,
+        big: !!o.big,
+        life,
+        maxLife: life
+      });
+      if (this.state.hitMarkers.length > 48) {
+        this.state.hitMarkers.splice(0, this.state.hitMarkers.length - 48);
+      }
+    }
+
+    pushKillFeed(name, source, opts) {
+      const o = opts || {};
+      if (!Array.isArray(this.state.killFeed)) this.state.killFeed = [];
+      const labels = { laser: "LASER", rocket: "RKT", drone: "DRONE", hazard: "HAZARD" };
+      const src = labels[source] ? source : "laser";
+      this.state.killFeedSeq = (this.state.killFeedSeq || 0) + 1;
+      this.state.killFeed.push({
+        id: this.state.killFeedSeq,
+        name: String(name || "TARGET").toUpperCase(),
+        source: labels[src],
+        verb: o.verb || (o.boss ? "SHATTERED" : "DOWN"),
+        meta: o.meta || "",
+        tone: o.boss ? "boss" : o.rift ? "rift" : src,
+        life: 4.5,
+        maxLife: 4.5
+      });
+      while (this.state.killFeed.length > 3) this.state.killFeed.shift();
     }
 
     addRewards(credits, xp) {
@@ -1682,9 +1867,10 @@
 
     screenToWorld(clientX, clientY) {
       const rect = this.canvas.getBoundingClientRect();
+      const zoom = C.WORLD.cameraZoom || 1;
       return {
-        x: clamp(clientX - rect.left + this.state.camX, C.WORLD.edgePadding, C.WORLD.width - C.WORLD.edgePadding),
-        y: clamp(clientY - rect.top + this.state.camY, C.WORLD.edgePadding, C.WORLD.height - C.WORLD.edgePadding)
+        x: clamp(this.state.camX + (clientX - rect.left) / zoom, C.WORLD.edgePadding, C.WORLD.width - C.WORLD.edgePadding),
+        y: clamp(this.state.camY + (clientY - rect.top) / zoom, C.WORLD.edgePadding, C.WORLD.height - C.WORLD.edgePadding)
       };
     }
 
@@ -1758,6 +1944,16 @@
       return Math.max(0, Math.floor(this.state.ammo[ammoId] || 0));
     }
 
+    resolveRsbReturnAmmo() {
+      const s = this.state;
+      const prev = s.rsbReturnAmmoId;
+      if (typeof prev === "string" && prev !== "x6" && C.AMMO_TYPES[prev]) {
+        const def = C.AMMO_TYPES[prev];
+        if (def.unlimited || this.getAmmoCount(prev) > 0) return prev;
+      }
+      return C.DEFAULT_AMMO_ID;
+    }
+
     selectAmmo(ammoId) {
       const def = C.AMMO_TYPES[ammoId];
       if (!def) return false;
@@ -1766,7 +1962,20 @@
         this.toast(`OUT OF ${def.label} · BUY IN HANGAR`, "danger");
         return false;
       }
+      if (def.cooldown && (this.state.rsbCooldown || 0) > 0) {
+        Audio.error();
+        this.toast(`RSB COOLDOWN · ${(this.state.rsbCooldown || 0).toFixed(1)}s`, "danger");
+        return false;
+      }
       if (this.state.activeAmmoId === ammoId) return true;
+      if (ammoId === "x6") {
+        this.state.rsbReturnAmmoId =
+          this.state.activeAmmoId !== "x6"
+            ? this.state.activeAmmoId
+            : this.state.rsbReturnAmmoId || C.DEFAULT_AMMO_ID;
+      } else {
+        this.state.rsbReturnAmmoId = null;
+      }
       this.state.activeAmmoId = ammoId;
       Audio.ammoSwitch();
       this.haptic(10);
@@ -1802,6 +2011,11 @@
       const stats = s.stats;
       if (!stats.droneActive || p.dead) {
         d.active = false;
+        d.fetching = false;
+        d.fetchKind = null;
+        d.fetchX = 0;
+        d.fetchY = 0;
+        d.repairing = false;
         return;
       }
       d.active = true;
@@ -1811,8 +2025,91 @@
       const tx = p.x - Math.cos(a) * C.DRONE.trailOffset - Math.sin(a) * side;
       const ty = p.y - Math.sin(a) * C.DRONE.trailOffset + Math.cos(a) * side;
       const blend = 1 - Math.exp(-7.5 * dt);
-      d.x = clamp(d.x + (tx - d.x) * blend, 18, C.WORLD.width - 18);
-      d.y = clamp(d.y + (ty - d.y) * blend, 18, C.WORLD.height - 18);
+      const clearFetch = () => {
+        d.fetching = false;
+        d.fetchKind = null;
+        d.fetchX = 0;
+        d.fetchY = 0;
+      };
+
+      let mode = s.droneMode === "collect" || s.droneMode === "repair" ? s.droneMode : "combat";
+      if (mode === "collect" && !stats.salvageActive) mode = "combat";
+      if (mode === "repair" && !stats.repairActive) mode = "combat";
+
+      if (mode === "repair") {
+        // REPAIR mode auto-switches to COMBAT the moment combat starts or a hostile closes in.
+        let threat = !!s.inCombat;
+        if (!threat) {
+          const baseRange = stats.droneRange || C.DRONE.baseRange;
+          for (const e of s.enemies) {
+            const threatRange = Math.max(baseRange, (e.type && e.type.attackRange ? e.type.attackRange : 0) + 30);
+            if (dist(p.x, p.y, e.x, e.y) <= threatRange || dist(d.x, d.y, e.x, e.y) <= threatRange) {
+              threat = true;
+              break;
+            }
+          }
+        }
+        if (threat) {
+          const res = this.setDroneMode("combat", { auto: true });
+          if (res.ok) mode = "combat";
+        }
+        if (mode === "repair") {
+          clearFetch();
+          d.x = clamp(d.x + (tx - d.x) * blend, 18, C.WORLD.width - 18);
+          d.y = clamp(d.y + (ty - d.y) * blend, 18, C.WORLD.height - 18);
+          d.angle += angleDiff(a, d.angle) * Math.min(1, dt * 5);
+          d.cooldown = Math.max(0, d.cooldown - dt);
+          const canRepair =
+            !s.inSafeZone &&
+            !s.inCombat &&
+            stats.repairRate > 0 &&
+            p.hull < stats.maxHull - 0.001;
+          d.repairing = canRepair;
+          if (canRepair) {
+            p.hull = Math.min(stats.maxHull, p.hull + stats.repairRate * dt);
+          }
+          return;
+        }
+      }
+
+      d.repairing = false;
+      const collectMode = mode === "collect";
+      if (collectMode) {
+        const pickup = this.findDroneSalvage(d.x, d.y, stats.salvageRange);
+        if (pickup) {
+          const dx = pickup.obj.x - d.x;
+          const dy = pickup.obj.y - d.y;
+          const dd = Math.hypot(dx, dy);
+          d.fetching = true;
+          d.fetchKind = pickup.kind;
+          d.fetchX = pickup.obj.x;
+          d.fetchY = pickup.obj.y;
+          d.cooldown = Math.max(0, d.cooldown - dt);
+          const ang = Math.atan2(dy, dx);
+          d.angle += angleDiff(ang, d.angle) * Math.min(1, dt * 10);
+          const speed = C.DRONE.salvageSpeed || 260;
+          const step = Math.min(dd, speed * dt);
+          if (dd > 0.001) {
+            d.x = clamp(d.x + (dx / dd) * step, 18, C.WORLD.width - 18);
+            d.y = clamp(d.y + (dy / dd) * step, 18, C.WORLD.height - 18);
+          }
+          if (dd <= (C.DRONE.salvageCollectRadius || 18)) {
+            this.collectDroneSalvage(pickup);
+            clearFetch();
+          }
+          return;
+        }
+        // COLLECT mode never fires; without a pickup the drone simply holds formation.
+        clearFetch();
+        d.x = clamp(d.x + (tx - d.x) * blend, 18, C.WORLD.width - 18);
+        d.y = clamp(d.y + (ty - d.y) * blend, 18, C.WORLD.height - 18);
+        d.angle += angleDiff(a, d.angle) * Math.min(1, dt * 5);
+        d.cooldown = Math.max(0, d.cooldown - dt);
+        return;
+      }
+
+      // COMBAT mode
+      clearFetch();
       const range = stats.droneRange || C.DRONE.baseRange;
       let target = null;
       if (s.target && s.enemies.includes(s.target) && dist(d.x, d.y, s.target.x, s.target.y) <= range) {
@@ -1827,14 +2124,17 @@
           }
         }
       }
+
+      d.x = clamp(d.x + (tx - d.x) * blend, 18, C.WORLD.width - 18);
+      d.y = clamp(d.y + (ty - d.y) * blend, 18, C.WORLD.height - 18);
       if (!target) {
         d.angle += angleDiff(a, d.angle) * Math.min(1, dt * 5);
-        d.cooldown = Math.max(0, (d.cooldown || 0) - dt);
+        d.cooldown = Math.max(0, d.cooldown - dt);
         return;
       }
       const ang = Math.atan2(target.y - d.y, target.x - d.x);
       d.angle += angleDiff(ang, d.angle) * Math.min(1, dt * 10);
-      d.cooldown = Math.max(0, (d.cooldown || 0) - dt);
+      d.cooldown = Math.max(0, d.cooldown - dt);
       if (d.cooldown > 0) return;
       d.cooldown = stats.droneFireInterval || 1.0;
       d.fireFlash = 0.16;
@@ -1861,56 +2161,75 @@
       const d = dist(this.state.player.x, this.state.player.y, target.x, target.y);
       if (d > C.WORLD.laserRange) return;
 
-      let ammo = C.AMMO_TYPES[this.state.activeAmmoId] || C.AMMO_TYPES[C.DEFAULT_AMMO_ID];
+      const s = this.state;
+      let ammo = C.AMMO_TYPES[s.activeAmmoId] || C.AMMO_TYPES[C.DEFAULT_AMMO_ID];
+      let firedRsb = false;
+      let rsbDepleted = false;
       if (!ammo.unlimited) {
         const left = this.getAmmoCount(ammo.id);
         if (left <= 0) {
           const prevLabel = ammo.label;
-          this.state.activeAmmoId = C.DEFAULT_AMMO_ID;
-          ammo = C.AMMO_TYPES[C.DEFAULT_AMMO_ID];
-          this.toast(`${prevLabel} DEPLETED · SWITCHED TO x1`, "danger");
+          let fallbackId = C.DEFAULT_AMMO_ID;
+          if (ammo.id === "x6") {
+            fallbackId = this.resolveRsbReturnAmmo();
+          }
+          s.activeAmmoId = fallbackId;
+          s.rsbReturnAmmoId = null;
+          ammo = C.AMMO_TYPES[fallbackId] || C.AMMO_TYPES[C.DEFAULT_AMMO_ID];
+          this.toast(`${prevLabel} DEPLETED · SWITCHED TO ${ammo.label.toUpperCase()}`, "danger");
         } else {
-          this.state.ammo[ammo.id] = left - 1;
+          s.ammo[ammo.id] = left - 1;
+          if (ammo.id === "x6") {
+            const returnId = this.resolveRsbReturnAmmo();
+            s.activeAmmoId = returnId;
+            s.rsbReturnAmmoId = null;
+            s.rsbCooldown = ammo.cooldown || 3.0;
+            firedRsb = true;
+            rsbDepleted = s.ammo.x6 <= 0;
+          }
         }
       }
 
-      this.state.lastCombatAt = this.state.time;
-      const ship = this.state.stats.ship;
-      const ang = Math.atan2(target.y - this.state.player.y, target.x - this.state.player.x);
-      this.state.player.angle = ang;
+      s.lastCombatAt = s.time;
+      const ship = s.stats.ship;
+      const ang = Math.atan2(target.y - s.player.y, target.x - s.player.x);
+      s.player.angle = ang;
 
       const perpX = -Math.sin(ang);
       const perpY = Math.cos(ang);
-      const offsets = ship.id === "titan" ? [-12, 0, 12] : [-8, 8];
+      const heavyShot = firedRsb;
+      const offsets = heavyShot ? [0] : ship.id === "titan" ? [-12, 0, 12] : [-8, 8];
+      const beamLife = heavyShot ? 0.24 : 0.14;
       for (const off of offsets) {
-        this.state.beams.push({
-          x1: this.state.player.x + perpX * off + Math.cos(ang) * 14,
-          y1: this.state.player.y + perpY * off + Math.sin(ang) * 14,
-          x2: target.x + rand(-4, 4),
-          y2: target.y + rand(-4, 4),
+        s.beams.push({
+          x1: s.player.x + perpX * off + Math.cos(ang) * 14,
+          y1: s.player.y + perpY * off + Math.sin(ang) * 14,
+          x2: target.x + (heavyShot ? 0 : rand(-4, 4)),
+          y2: target.y + (heavyShot ? 0 : rand(-4, 4)),
           color: ammo.color,
-          width: ammo.beamWidth + (ship.id === "titan" ? 0.5 : 0),
-          life: 0.14,
-          maxLife: 0.14
+          width: heavyShot ? ammo.beamWidth : ammo.beamWidth + (ship.id === "titan" ? 0.5 : 0),
+          life: beamLife,
+          maxLife: beamLife,
+          heavy: heavyShot || undefined
         });
       }
 
-      const baseDmg = this.state.stats.laserDamage * rand(0.92, 1.09);
+      const baseDmg = s.stats.laserDamage * rand(0.92, 1.09);
       if (ammo.shieldDrain) {
         if (target.shield > 0) {
           const power = Math.round(baseDmg * ammo.multiplier);
           const drained = Math.min(target.shield, power);
           target.shield -= drained;
-          target.lastHit = this.state.time;
+          target.lastHit = s.time;
           target.hitFlash = 0.1;
           const gain = Math.round(drained * ammo.drainRatio);
-          this.state.player.shield = Math.min(this.state.stats.maxShield, this.state.player.shield + gain);
-          this.state.player.shieldFlash = 0.2;
-          this.state.beams.push({
+          s.player.shield = Math.min(s.stats.maxShield, s.player.shield + gain);
+          s.player.shieldFlash = 0.2;
+          s.beams.push({
             x1: target.x,
             y1: target.y,
-            x2: this.state.player.x,
-            y2: this.state.player.y,
+            x2: s.player.x,
+            y2: s.player.y,
             color: ammo.color,
             width: 2.0,
             siphon: true,
@@ -1918,9 +2237,10 @@
             maxLife: 0.24
           });
           this.emitParticles(target.x, target.y, 6, ammo.color, 40, 125, 0.34, 2.6);
-          this.emitFloater(target.x, target.y - target.type.radius, `-${Math.round(drained)} SHD`, ammo.color);
+          this.emitHitMarker(target.x, target.y, true, false, false, {});
+          this.emitDamageNumber(target.x, target.y - target.type.radius, drained, "shield");
           if (gain > 0) {
-            this.emitFloater(this.state.player.x, this.state.player.y - 26, `+${gain} SHD`, "#c4a8ff");
+            this.emitFloater(s.player.x, s.player.y - 26, `+${gain} SHD`, "#c4a8ff");
           }
         } else {
           // Small hull bleed when enemy shield is already depleted so firing stays responsive.
@@ -1930,15 +2250,24 @@
       } else {
         const dmg = Math.round(baseDmg * ammo.multiplier);
         this.applyDamageToEnemy(target, dmg, false, ammo.color);
+        if (heavyShot) {
+          this.emitShockwave(target.x, target.y, 7, 46, ammo.color, 0.34);
+          this.emitParticles(target.x, target.y, 16, ammo.color, 65, 265, 0.5, 3.4);
+          this.emitHitMarker(target.x, target.y, false, true, false, { big: true });
+        }
       }
 
-      if (!ammo.unlimited && this.state.ammo[ammo.id] <= 0) {
+      if (!ammo.unlimited && !firedRsb && s.ammo[ammo.id] <= 0) {
         const depletedLabel = ammo.label;
-        this.state.activeAmmoId = C.DEFAULT_AMMO_ID;
+        s.activeAmmoId = C.DEFAULT_AMMO_ID;
         this.toast(`${depletedLabel} DEPLETED · SWITCHED TO x1`, "danger");
+      }
+      if (rsbDepleted) {
+        this.toast("x6 DEPLETED · BUY IN HANGAR", "danger");
       }
 
       Audio.playerLaser(ammo.id);
+      if (firedRsb) this.notifyHud();
     }
 
     applyDamageToEnemy(e, rawDmg, isRocket, beamColor, source) {
@@ -1953,17 +2282,36 @@
       const shieldAbsorb = Math.min(e.shield, remain * (isRocket ? 0.65 : 1));
       e.shield -= shieldAbsorb;
       remain -= shieldAbsorb;
+      const hullRemoved = Math.max(0, Math.min(e.hull, remain));
       if (remain > 0) e.hull = Math.max(0, e.hull - remain);
 
       const fxColor = isRocket ? "#ffb84a" : beamColor || "#7ff0ff";
       this.emitParticles(e.x, e.y, isRocket ? 14 : 5, fxColor, 40, isRocket ? 180 : 120, 0.32, isRocket ? 3.5 : 2.4);
-      this.emitFloater(e.x, e.y - e.type.radius, `-${dmg}`, e.isBoss ? (e.phase >= 2 ? "#ffd166" : "#9ffbe6") : isRocket ? "#ffd66b" : fxColor);
+
+      const lethal = e.hull <= 0;
+      const hasShieldHit = shieldAbsorb > 0.001;
+      const hasHullHit = hullRemoved > 0.001;
+      this.emitHitMarker(e.x, e.y, hasShieldHit, hasHullHit, lethal, { big: isRocket || !!e.isBoss || lethal });
+      const numberY = e.y - e.type.radius;
+      if (hasShieldHit) {
+        this.emitDamageNumber(e.x, numberY, shieldAbsorb, "shield", {
+          offsetX: hasHullHit ? -16 : 0,
+          offsetY: hasHullHit ? -6 : 0
+        });
+      }
+      if (hasHullHit) {
+        this.emitDamageNumber(e.x, numberY, hullRemoved, "hull", {
+          offsetX: hasShieldHit ? 16 : 0,
+          offsetY: hasShieldHit ? 10 : 0,
+          size: isRocket ? 15 : undefined
+        });
+      }
 
       if (e.isBoss && e.hull > 0) {
         this.updateBossPhase(e);
       }
-      if (e.hull <= 0) {
-        this.destroyEnemy(e, source);
+      if (lethal) {
+        this.destroyEnemy(e, source || (isRocket ? "rocket" : "laser"));
       }
     }
 
@@ -2069,7 +2417,7 @@
 
     queueWardenSalvo(e, p, phase) {
       const baseAngle = Math.atan2(p.y - e.y, p.x - e.x);
-      const range = 760;
+      const range = 320;
       const offsets = phase >= 3 ? [-0.22, 0, 0.22] : phase === 2 ? [-0.1, 0.1] : [0];
       const railDamage = Math.max(1, Math.round((phase >= 3 ? 20 : phase === 2 ? 26 : 18) * (e.damageMult || 1)));
       for (const off of offsets) {
@@ -2154,6 +2502,11 @@
         this.addRewards(cr, xp);
         this.rollModuleDrop(e);
         this.emitFloater(e.x, e.y - e.type.radius - 8, `+${baseScore} PTS`, isBoss ? "#ffd166" : "#d8a7ff");
+        this.pushKillFeed(e.type.name, source || "laser", {
+          meta: `+${baseScore} PTS`,
+          boss: isBoss,
+          rift: !isBoss
+        });
         this.toast(
           isBoss
             ? `RIFT WARDEN SHATTERED · +${baseScore} SCORE`
@@ -2173,6 +2526,10 @@
       Achievements.recordKill(this.state.career, e.type.id);
       if (source === "drone") Achievements.recordDroneKill(this.state.career);
       this.addRewards(cr, xp);
+      this.pushKillFeed(e.type.name, source || "laser", {
+        meta: `+${cr} CR · +${xp} XP`,
+        boss: isBoss
+      });
       this.toast(isBoss ? `${e.type.name.toUpperCase()} SHATTERED · +${cr} CR · +${xp} XP` : `${e.type.name.toUpperCase()} +${cr} CR · +${xp} XP`, "gold");
       this.trackMissionEvent({ type: "kill", enemy: e.type.id, sector: this.state.sectorId });
       this.refreshAchievements();
@@ -2243,6 +2600,38 @@
       this.notifyHud();
     }
 
+    updateVitalWarnings(dt, s, p) {
+      if (!s.vitalWarn) s.vitalWarn = { hullClock: 0, shieldClock: 0 };
+      const vw = s.vitalWarn;
+      const maxHull = Math.max(1, s.stats.maxHull);
+      const maxShield = Math.max(1, s.stats.maxShield);
+      const hullRatio = p.hull / maxHull;
+      const shieldRatio = p.shield / maxShield;
+      const hullLow = !p.dead && !s.inSafeZone && hullRatio <= 0.3;
+      const shieldLow = !p.dead && !s.inSafeZone && s.inCombat && shieldRatio <= 0.25;
+
+      if (hullLow) {
+        vw.hullClock = (vw.hullClock || 0) - dt;
+        if (vw.hullClock <= 0) {
+          const severe = hullRatio <= 0.15;
+          if (Audio.lowHullWarning) Audio.lowHullWarning(severe);
+          vw.hullClock = severe ? 1.3 : 1.9;
+        }
+      } else {
+        vw.hullClock = 0;
+      }
+
+      if (shieldLow) {
+        vw.shieldClock = (vw.shieldClock || 0) - dt;
+        if (vw.shieldClock <= 0) {
+          if (Audio.lowShieldWarning) Audio.lowShieldWarning();
+          vw.shieldClock = 2.6;
+        }
+      } else {
+        vw.shieldClock = 0;
+      }
+    }
+
     damagePlayer(amount) {
       if (this.state.player.dead || this.state.invulnTimer > 0 || this.state.inSafeZone) return;
       this.state.lastDamageAt = this.state.time;
@@ -2252,11 +2641,24 @@
       const absorbed = Math.min(this.state.player.shield, remain);
       this.state.player.shield -= absorbed;
       remain -= absorbed;
-      if (absorbed > 0) this.state.player.shieldFlash = 0.28;
+      const p = this.state.player;
+      if (absorbed > 0) {
+        p.shieldFlash = 0.28;
+        this.emitDamageNumber(p.x, p.y - 30, absorbed, "shield", {
+          offsetX: remain > 0 ? -16 : 0,
+          offsetY: remain > 0 ? -4 : 0,
+          life: 0.8
+        });
+      }
       if (remain > 0) {
-        this.state.player.hull = Math.max(0, this.state.player.hull - remain);
-        this.state.player.hitFlash = 0.14;
-        this.emitFloater(this.state.player.x, this.state.player.y - 26, `-${Math.round(remain)}`, "#ff7b94");
+        p.hull = Math.max(0, p.hull - remain);
+        p.hitFlash = 0.14;
+        this.emitDamageNumber(p.x, p.y - 24, remain, "hull", {
+          offsetX: absorbed > 0 ? 16 : 0,
+          offsetY: absorbed > 0 ? 8 : 0,
+          size: 14,
+          life: 0.8
+        });
       }
 
       if (this.state.player.hull <= 0) {
@@ -2299,6 +2701,8 @@
       this.state.warpColor = "#38e2ff";
       this.state.lastDamageAt = this.state.time - 10;
       this.state.lastCombatAt = this.state.time - 10;
+      this.state.rsbCooldown = 0;
+      this.state.vitalWarn = { hullClock: 0, shieldClock: 0 };
       this.snapCamera();
       this.emitShockwave(this.state.player.x, this.state.player.y, 14, 90, "#38e2ff", 0.55);
       Audio.respawn();
@@ -2352,6 +2756,14 @@
       if (!def) return { ok: false, message: "Upgrade unavailable." };
       const cur = this.state.upgrades[upgradeId] || 0;
       if (cur >= def.maxLevel) return { ok: false, message: `${def.name} is at max level.` };
+      if (def.requiresUpgrade) {
+        const reqDef = C.UPGRADES[def.requiresUpgrade];
+        const reqLvl = this.state.upgrades[def.requiresUpgrade] || 0;
+        if (reqDef && reqLvl < 1) {
+          Audio.error();
+          return { ok: false, message: `Requires ${reqDef.name} LVL 1.` };
+        }
+      }
       const cost = C.getUpgradeCost(upgradeId, cur);
       if (this.state.credits < cost) {
         Audio.error();
@@ -2392,15 +2804,20 @@
       return this.state.settings.haptics;
     }
 
-    cycleJoystickSize() {
-      const sizes = C.CONTROL_SETTINGS.joystickSizes;
-      const cur = sizes.indexOf(this.state.settings.joystickSize);
-      this.state.settings.joystickSize = sizes[(cur + 1) % sizes.length];
+    setJoystickSize(size) {
+      if (!C.CONTROL_SETTINGS.joystickSizes.includes(size)) return this.state.settings.joystickSize;
+      this.state.settings.joystickSize = size;
       Audio.uiClick();
       this.haptic(12);
       this.saveNow();
       this.notifyHud();
       return this.state.settings.joystickSize;
+    }
+
+    cycleJoystickSize() {
+      const sizes = C.CONTROL_SETTINGS.joystickSizes;
+      const cur = sizes.indexOf(this.state.settings.joystickSize);
+      return this.setJoystickSize(sizes[(cur + 1) % sizes.length]);
     }
 
     toggleLeftHanded() {
@@ -2410,6 +2827,64 @@
       this.saveNow();
       this.notifyHud();
       return this.state.settings.leftHanded;
+    }
+
+    setDroneMode(mode, options) {
+      const s = this.state;
+      const stats = s.stats;
+      if (!stats.droneActive) {
+        Audio.error();
+        this.toast("REQUIRES WINGMAN BAY LVL 1", "danger");
+        return { ok: false, mode: s.droneMode, message: "Requires Wingman Bay LVL 1." };
+      }
+      const next = mode === "collect" ? "collect" : mode === "repair" ? "repair" : "combat";
+      if (next === "collect" && !stats.salvageActive) {
+        Audio.error();
+        this.toast("REQUIRES SALVAGE LINK", "danger");
+        return { ok: false, mode: s.droneMode, message: "Requires Salvage Link." };
+      }
+      if (next === "repair" && !stats.repairActive) {
+        Audio.error();
+        this.toast("REQUIRES REPAIR LINK", "danger");
+        return { ok: false, mode: s.droneMode, message: "Requires Repair Link." };
+      }
+      if (s.droneMode === next) return { ok: true, mode: next, message: "" };
+      s.droneMode = next;
+      if (s.drone) {
+        s.drone.fetching = false;
+        s.drone.fetchKind = null;
+        s.drone.fetchX = 0;
+        s.drone.fetchY = 0;
+        s.drone.repairing = false;
+      }
+      const auto = !!(options && options.auto);
+      Audio.uiClick();
+      this.haptic(12);
+      if (auto) {
+        this.toast("THREAT DETECTED · DRONE MODE: COMBAT", "danger");
+      } else {
+        this.toast(`DRONE MODE: ${next.toUpperCase()}`, next === "collect" ? "cyan" : next === "repair" ? "cyan" : "gold");
+      }
+      this.saveNow();
+      this.notifyHud();
+      return { ok: true, mode: next, message: auto ? "Threat detected, drone switched to COMBAT." : `Drone mode set to ${next.toUpperCase()}.` };
+    }
+
+    toggleDroneMode() {
+      const s = this.state;
+      const stats = s.stats;
+      if (!stats.droneActive) return this.setDroneMode("combat");
+      const modes = ["combat"];
+      if (stats.salvageActive) modes.push("collect");
+      if (stats.repairActive) modes.push("repair");
+      if (modes.length === 1) {
+        Audio.error();
+        this.toast("REQUIRES SALVAGE LINK OR REPAIR LINK", "danger");
+        return { ok: false, mode: "combat", message: "Requires Salvage Link or Repair Link." };
+      }
+      const current = modes.includes(s.droneMode) ? s.droneMode : "combat";
+      const next = modes[(modes.indexOf(current) + 1) % modes.length];
+      return this.setDroneMode(next);
     }
 
     resolveAsteroidPush(sector, ent, radius) {
@@ -2436,8 +2911,9 @@
         const anchorY = sector.hasBase ? C.WORLD.baseY : this.state.player.y;
         const tx = anchorX + Math.cos(orbit) * 140;
         const ty = anchorY + Math.sin(orbit) * 90;
-        this.state.camX = clamp(tx - this.viewW / 2, 0, Math.max(0, C.WORLD.width - this.viewW));
-        this.state.camY = clamp(ty - this.viewH / 2, 0, Math.max(0, C.WORLD.height - this.viewH));
+        const camView = this.getCameraWorldView();
+        this.state.camX = clamp(tx - camView.width / 2, 0, Math.max(0, C.WORLD.width - camView.width));
+        this.state.camY = clamp(ty - camView.height / 2, 0, Math.max(0, C.WORLD.height - camView.height));
         if (sector.hasBase) {
           this.state.player.x = C.WORLD.baseX + Math.cos(orbit * 1.6) * 135;
           this.state.player.y = C.WORLD.baseY + Math.sin(orbit * 1.6) * 135;
@@ -2463,6 +2939,7 @@
       s.boostTimer = Math.max(0, s.boostTimer - dt);
       s.boostCooldown = Math.max(0, s.boostCooldown - dt);
       s.rocketCooldown = Math.max(0, s.rocketCooldown - dt);
+      s.rsbCooldown = Math.max(0, (s.rsbCooldown || 0) - dt);
       s.invulnTimer = Math.max(0, s.invulnTimer - dt);
       s.warpFlash = Math.max(0, s.warpFlash - dt * 1.9);
       p.hitFlash = Math.max(0, p.hitFlash - dt);
@@ -2475,6 +2952,7 @@
 
       s.inSafeZone = sector.hasBase && dist(p.x, p.y, C.WORLD.baseX, C.WORLD.baseY) <= C.WORLD.safeRadius;
       s.inCombat = !s.inSafeZone && s.time - s.lastCombatAt < 5.0;
+      this.updateVitalWarnings(dt, s, p);
 
       // Detect active jump gate proximity
       let nearGate = null;
@@ -2514,15 +2992,6 @@
           } else {
             ix = dx / d;
             iy = dy / d;
-          }
-        } else if (s.target && s.firing) {
-          const d = dist(p.x, p.y, s.target.x, s.target.y);
-          if (d > C.WORLD.laserRange * 0.8) {
-            ix = (s.target.x - p.x) / d;
-            iy = (s.target.y - p.y) / d;
-          } else {
-            ix = 0;
-            iy = 0;
           }
         } else {
           ix = 0;
@@ -2585,7 +3054,13 @@
         }
       }
 
-      if (s.aim.active) this.updateAimCandidate();
+      if (s.aim.active) {
+        const fadeMs = C.WORLD.aimConeFadeMs || 0;
+        s.aim.fade = fadeMs > 0 ? Math.min(1, (s.aim.fade || 0) + (dt * 1000) / fadeMs) : 1;
+        this.updateAimCandidate();
+      } else {
+        s.aim.fade = 0;
+      }
       this.updateDrone(dt);
       this.updateHazards(dt);
 
@@ -2689,7 +3164,6 @@
         this.resolveAsteroidPush(sector, e, e.type.radius);
       }
 
-      const epoch = this.sectorEpoch;
       const magnetRadius = s.stats.pickupMagnetRadius || C.WORLD.pickupMagnetRadius;
       const magnetPull = (s.stats.magnetPullSpeed || 280) * dt;
       for (let i = s.ores.length - 1; i >= 0; i--) {
@@ -2702,24 +3176,7 @@
           ore.y += ((p.y - ore.y) / Math.max(1, d)) * pull;
         }
         if (!p.dead && d < C.WORLD.pickupCollectRadius) {
-          s.ores.splice(i, 1);
-          if (ore.type.shieldRestore > 0) {
-            p.shield = Math.min(s.stats.maxShield, p.shield + s.stats.maxShield * ore.type.shieldRestore);
-            Audio.pickupEnergy();
-            this.emitFloater(ore.x, ore.y, `+SHD +${ore.type.credits} CR`, ore.type.color);
-          } else {
-            Audio.pickupOre();
-            this.emitFloater(ore.x, ore.y, `+${ore.type.credits} CR`, ore.type.color);
-          }
-          this.haptic(12);
-          Achievements.recordOre(this.state.career, ore.type.id);
-          this.trackMissionEvent({ type: "ore", ore: ore.type.id });
-          this.addRewards(ore.type.credits, ore.type.xp);
-          this.refreshAchievements();
-          setTimeout(() => {
-            if (this.sectorEpoch !== epoch) return;
-            if (this.state.ores.length < sector.oreCount) this.spawnOre();
-          }, 4500);
+          this.collectOrePickup(i);
         }
       }
 
@@ -2738,22 +3195,7 @@
           box.y += ((p.y - box.y) / Math.max(1, d)) * pull;
         }
         if (!p.dead && d < C.WORLD.pickupCollectRadius + 6) {
-          s.cargoBoxes.splice(i, 1);
-          Audio.pickupCargo();
-          this.haptic(16);
-          let ammoNote = "";
-          if (box.bonusAmmo && C.AMMO_TYPES[box.bonusAmmo.id]) {
-            const aid = box.bonusAmmo.id;
-            const aqty = box.bonusAmmo.qty;
-            s.ammo[aid] = Math.min(999999, (s.ammo[aid] || 0) + aqty);
-            ammoNote = ` · +${aqty} ${C.AMMO_TYPES[aid].label}`;
-          }
-          Achievements.recordCargo(this.state.career);
-          this.trackMissionEvent({ type: "cargo" });
-          this.addRewards(box.credits, box.xp);
-          this.emitFloater(box.x, box.y, `+${box.credits} CR${ammoNote}`, "#ffe285");
-          this.toast(`CARGO +${box.credits} CR · +${box.xp} XP${ammoNote}`, "gold");
-          this.refreshAchievements();
+          this.collectCargoPickup(i);
         }
       }
 
@@ -2801,7 +3243,7 @@
           s.rockets.splice(i, 1);
           Audio.rocketHit();
           this.emitShockwave(r.x, r.y, 6, 48, "#ffb84a", 0.35);
-          this.applyDamageToEnemy(r.target, Math.round(r.damage * rand(0.95, 1.12)), true);
+          this.applyDamageToEnemy(r.target, Math.round(r.damage * rand(0.95, 1.12)), true, "#ffb84a", "rocket");
         }
       }
 
@@ -2846,9 +3288,24 @@
         ft.life -= dt;
         if (ft.life <= 0) s.floaters.splice(i, 1);
       }
+      if (Array.isArray(s.hitMarkers)) {
+        for (let i = s.hitMarkers.length - 1; i >= 0; i--) {
+          const hm = s.hitMarkers[i];
+          hm.life -= dt;
+          if (hm.life <= 0) s.hitMarkers.splice(i, 1);
+        }
+      }
+      if (Array.isArray(s.killFeed)) {
+        for (let i = s.killFeed.length - 1; i >= 0; i--) {
+          const kf = s.killFeed[i];
+          kf.life -= dt;
+          if (kf.life <= 0) s.killFeed.splice(i, 1);
+        }
+      }
 
-      const targetCamX = clamp(p.x - this.viewW / 2, 0, Math.max(0, C.WORLD.width - this.viewW));
-      const targetCamY = clamp(p.y - this.viewH / 2, 0, Math.max(0, C.WORLD.height - this.viewH));
+      const camView = this.getCameraWorldView();
+      const targetCamX = clamp(p.x - camView.width / 2, 0, Math.max(0, C.WORLD.width - camView.width));
+      const targetCamY = clamp(p.y - camView.height / 2, 0, Math.max(0, C.WORLD.height - camView.height));
       const camBlend = 1 - Math.exp(-9 * dt);
       s.camX += (targetCamX - s.camX) * camBlend;
       s.camY += (targetCamY - s.camY) * camBlend;
@@ -2889,11 +3346,24 @@
       if (this.cb.onHudUpdate) this.cb.onHudUpdate(this.state);
     }
 
+    disableSaving() {
+      this.saveDisabled = true;
+      if (this.rafId !== null) {
+        if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(this.rafId);
+        this.rafId = null;
+      }
+      this.state.paused = true;
+      this.input.keys = {};
+      this.input.joyX = 0;
+      this.input.joyY = 0;
+    }
+
     saveNow() {
+      if (this.saveDisabled) return false;
       const s = this.state;
       const inRift = !!(s.rift && s.rift.active && s.rift.origin);
       const origin = inRift ? s.rift.origin : null;
-      Storage.save({
+      return Storage.save({
         sectorId: origin ? origin.sectorId : s.sectorId,
         credits: s.credits,
         xp: s.xp,
@@ -2901,6 +3371,7 @@
         activeShipId: s.activeShipId,
         ownedShipIds: s.ownedShipIds,
         activeAmmoId: s.activeAmmoId,
+        rsbReturnAmmoId: s.rsbReturnAmmoId,
         ammo: s.ammo,
         upgrades: s.upgrades,
         modules: s.modules,
@@ -2917,6 +3388,7 @@
               hull: s.player.dead ? 0 : s.player.hull,
               shield: s.player.dead ? 0 : s.player.shield
             },
+        droneMode: s.droneMode,
         settings: s.settings
       });
     }

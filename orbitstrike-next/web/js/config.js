@@ -12,11 +12,15 @@
     gateRadius: 112,
     edgePadding: 44,
     defaultSectorId: "A-1",
-    laserRange: 490,
-    rocketRange: 640,
-    lockRange: 980,
-    aimConeRange: 680,
+    cameraZoom: 0.85,
+    laserRange: 370,
+    rocketRange: 490,
+    lockRange: 740,
+    aimConeRange: 500,
     aimConeHalfAngle: Math.PI / 5.5,
+    aimConeOpenDelayMs: 200,
+    aimConeFadeMs: 120,
+    aimDragThreshold: 14,
     pickupMagnetRadius: 88,
     pickupCollectRadius: 32,
     boostDuration: 2.3,
@@ -88,19 +92,19 @@
       id: "phantom",
       name: "Phantom",
       role: "GLASS CANNON",
-      description: "Experimental stealth striker with blistering laser output and paper-thin defenses.",
-      hull: 84,
-      shield: 60,
-      speed: 282,
-      laserDamage: 48,
-      rocketDamage: 132,
+      description: "Experimental stealth striker with blistering laser output and light stealth plating.",
+      hull: 150,
+      shield: 110,
+      speed: 296,
+      laserDamage: 60,
+      rocketDamage: 168,
       price: 32000,
       laserColor: "#ff5ce1",
       accent: "#ffcf5c",
       hullColor: "#f0e6ff",
       wingColor: "#4b2b7a",
       radius: 23,
-      moduleSlots: 2
+      moduleSlots: 3
     })
   });
 
@@ -152,15 +156,40 @@
       id: "drone",
       name: "Wingman Bay",
       short: "+18% DRONE DMG / lvl",
-      description: "Lvl 1 deploys an autonomous wingman drone; each level boosts its damage and fire rate.",
+      description: "Lvl 1 deploys an autonomous wingman drone; each level boosts its damage and fire rate. Switch COMBAT / COLLECT / REPAIR modes in flight with the DRONE button or G.",
       maxLevel: 5,
       baseCost: 1100,
       costGrowth: 1.85,
       bonusPerLevel: 0.18
+    }),
+    salvage: Object.freeze({
+      id: "salvage",
+      name: "Salvage Link",
+      short: "+100 PICKUP RADIUS / lvl",
+      description: "Unlocks COLLECT mode: switch the drone in flight with the DRONE HUD button or G so it retrieves ores, cargo crates and module drops. Requires Wingman Bay LVL 1.",
+      maxLevel: 3,
+      baseCost: 1400,
+      costGrowth: 1.8,
+      bonusPerLevel: 0,
+      requiresUpgrade: "drone",
+      rangeBase: 220,
+      rangePerLevel: 100
+    }),
+    repair: Object.freeze({
+      id: "repair",
+      name: "Repair Link",
+      short: "HULL REPAIR MODE",
+      description: "Unlocks REPAIR drone mode: outside combat the wingman repairs your hull. In combat it automatically switches back to COMBAT mode. Requires Wingman Bay LVL 1.",
+      maxLevel: 3,
+      baseCost: 1600,
+      costGrowth: 1.85,
+      bonusPerLevel: 0,
+      requiresUpgrade: "drone",
+      repairRates: [4, 7, 11]
     })
   });
 
-  const UPGRADE_ORDER = Object.freeze(["laser", "shield", "hull", "engine", "drone"]);
+  const UPGRADE_ORDER = Object.freeze(["laser", "shield", "hull", "engine", "drone", "salvage", "repair"]);
 
   const CONTROL_SETTINGS = Object.freeze({
     joystickSizes: Object.freeze(["small", "medium", "large"]),
@@ -170,8 +199,8 @@
   });
 
   const DRONE = Object.freeze({
-    baseRange: 450,
-    rangePerLevel: 12,
+    baseRange: 340,
+    rangePerLevel: 9,
     baseDamage: 8,
     laserDamageFactor: 0.28,
     baseInterval: 1.02,
@@ -179,7 +208,9 @@
     minInterval: 0.4,
     sideOffset: 34,
     trailOffset: 24,
-    radius: 9
+    radius: 9,
+    salvageSpeed: 260,
+    salvageCollectRadius: 18
   });
 
   const AMMO_TYPES = Object.freeze({
@@ -232,6 +263,42 @@
       bulkPacks: 4,
       bulkCost: 2750
     }),
+    x4: Object.freeze({
+      id: "x4",
+      label: "x4",
+      name: "White Pulse (x4)",
+      role: "WHITE BEAM",
+      description: "Quadruple laser output fired as a searing white beam.",
+      multiplier: 4.0,
+      color: "#ffffff",
+      beamWidth: 3.7,
+      unlimited: false,
+      shieldDrain: false,
+      starterQty: 50,
+      packQty: 100,
+      packCost: 1200,
+      bulkPacks: 4,
+      bulkCost: 4400
+    }),
+    x6: Object.freeze({
+      id: "x6",
+      label: "x6",
+      name: "x6 RSB — Rocket Seeker Battery",
+      role: "HEAVY BEAM",
+      description: "6x single heavy beam shot. 3s cooldown; after firing it returns to your previous ammo.",
+      multiplier: 6.0,
+      color: "#ff8a3d",
+      beamWidth: 5.2,
+      unlimited: false,
+      shieldDrain: false,
+      cooldown: 3.0,
+      autoReturn: true,
+      starterQty: 20,
+      packQty: 25,
+      packCost: 900,
+      bulkPacks: 4,
+      bulkCost: 3200
+    }),
     sab: Object.freeze({
       id: "sab",
       label: "SAB",
@@ -252,7 +319,7 @@
     })
   });
 
-  const AMMO_ORDER = Object.freeze(["x1", "x2", "x3", "sab"]);
+  const AMMO_ORDER = Object.freeze(["x1", "x2", "x3", "x4", "x6", "sab"]);
   const DEFAULT_AMMO_ID = "x1";
 
   const MODULE_RARITIES = Object.freeze({
@@ -360,8 +427,8 @@
       shield: 24,
       speed: 122,
       damage: 5,
-      aggression: 460,
-      attackRange: 290,
+      aggression: 300,
+      attackRange: 205,
       fireRate: 1.75,
       credits: 55,
       xp: 45,
@@ -378,8 +445,8 @@
       shield: 85,
       speed: 96,
       damage: 11,
-      aggression: 590,
-      attackRange: 350,
+      aggression: 380,
+      attackRange: 250,
       fireRate: 1.95,
       credits: 145,
       xp: 120,
@@ -396,8 +463,8 @@
       shield: 240,
       speed: 74,
       damage: 18,
-      aggression: 680,
-      attackRange: 400,
+      aggression: 430,
+      attackRange: 275,
       fireRate: 2.25,
       credits: 320,
       xp: 265,
@@ -414,8 +481,8 @@
       shield: 260,
       speed: 132,
       damage: 22,
-      aggression: 720,
-      attackRange: 410,
+      aggression: 450,
+      attackRange: 280,
       fireRate: 1.65,
       credits: 440,
       xp: 360,
@@ -432,8 +499,8 @@
       shield: 480,
       speed: 58,
       damage: 28,
-      aggression: 760,
-      attackRange: 440,
+      aggression: 480,
+      attackRange: 295,
       fireRate: 2.45,
       credits: 760,
       xp: 620,
@@ -450,8 +517,8 @@
       shield: 1150,
       speed: 52,
       damage: 42,
-      aggression: 840,
-      attackRange: 470,
+      aggression: 530,
+      attackRange: 310,
       fireRate: 2.15,
       credits: 2100,
       xp: 1550,
@@ -468,8 +535,8 @@
       shield: 320,
       speed: 62,
       damage: 36,
-      aggression: 760,
-      attackRange: 600,
+      aggression: 480,
+      attackRange: 315,
       fireRate: 3.0,
       credits: 560,
       xp: 430,
@@ -486,8 +553,8 @@
       shield: 3600,
       speed: 50,
       damage: 24,
-      aggression: 1450,
-      attackRange: 520,
+      aggression: 950,
+      attackRange: 310,
       fireRate: 2.4,
       credits: 4200,
       xp: 3200,
@@ -1434,8 +1501,8 @@
       warnTime: 2.6,
       duration: 7.6,
       damage: 17,
-      cooldownMin: 13,
-      cooldownMax: 19
+      cooldownMin: 35,
+      cooldownMax: 55
     }),
     ion: Object.freeze({
       id: "ion",
@@ -1448,8 +1515,8 @@
       warnTime: 2.4,
       duration: 7.0,
       damage: 11,
-      cooldownMin: 13,
-      cooldownMax: 19
+      cooldownMin: 35,
+      cooldownMax: 55
     }),
     shard: Object.freeze({
       id: "shard",
@@ -1462,8 +1529,8 @@
       warnTime: 2.4,
       duration: 6.8,
       damage: 12,
-      cooldownMin: 13,
-      cooldownMax: 19
+      cooldownMin: 35,
+      cooldownMax: 55
     })
   });
 
@@ -1579,6 +1646,8 @@
     const laserLvl = u.laser || 0;
     const engineLvl = u.engine || 0;
     const droneLvl = Math.max(0, Math.min(UPGRADES.drone.maxLevel, Math.floor(Number(u.drone) || 0)));
+    const salvageLvl = Math.max(0, Math.min(UPGRADES.salvage.maxLevel, Math.floor(Number(u.salvage) || 0)));
+    const repairLvl = Math.max(0, Math.min(UPGRADES.repair.maxLevel, Math.floor(Number(u.repair) || 0)));
 
     let railPct = 0;
     let platingPct = 0;
@@ -1602,6 +1671,12 @@
     const droneFireInterval = droneActive
       ? Math.max(DRONE.minInterval, DRONE.baseInterval - (droneLvl - 1) * DRONE.intervalPerLevel)
       : 0;
+    const salvageActive = droneActive && salvageLvl > 0;
+    const salvageRange = salvageActive
+      ? UPGRADES.salvage.rangeBase + (salvageLvl - 1) * UPGRADES.salvage.rangePerLevel
+      : 0;
+    const repairActive = droneActive && repairLvl > 0;
+    const repairRate = repairActive ? UPGRADES.repair.repairRates[repairLvl - 1] : 0;
 
     return {
       ship,
@@ -1621,6 +1696,12 @@
       droneFireInterval,
       droneRange: droneActive ? DRONE.baseRange + droneLvl * DRONE.rangePerLevel : 0,
       droneRadius: DRONE.radius,
+      salvageLevel: salvageLvl,
+      salvageActive,
+      salvageRange,
+      repairLevel: repairLvl,
+      repairActive,
+      repairRate,
       moduleSlots: ship.moduleSlots,
       modulePct: {
         laser: railPct,

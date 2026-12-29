@@ -17,7 +17,7 @@
   const titleOverlay = $("titleOverlay");
   const titleSaveChip = $("titleSaveChip");
   const launchBtn = $("launchBtn");
-  const titleAudioBtn = $("titleAudioBtn");
+  const titleSettingsBtn = $("titleSettingsBtn");
   const hud = $("hud");
 
   const sectorBadge = $("sectorBadge");
@@ -57,18 +57,16 @@
   const targetHullBar = $("targetHullBar");
   const clearTargetBtn = $("clearTargetBtn");
 
-  const bossBar = $("bossBar");
-  const bossName = $("bossName");
-  const bossPhase = $("bossPhase");
-  const bossShieldBar = $("bossShieldBar");
-  const bossHullBar = $("bossHullBar");
 
   const hangarBtn = $("hangarBtn");
   const profileBtn = $("profileBtn");
   const profileReadyDot = $("profileReadyDot");
-  const audioBtn = $("audioBtn");
   const menuBtn = $("menuBtn");
   const toastStack = $("toastStack");
+  const killFeed = $("killFeed");
+  const telemetryPanel = document.querySelector(".telemetry-panel");
+  const vitalWarning = $("vitalWarning");
+  const vitalWarningText = $("vitalWarningText");
 
   const joystick = $("joystick");
   const joystickKnob = $("joystickKnob");
@@ -137,13 +135,19 @@
   const pauseProfileBtn = $("pauseProfileBtn");
   const returnBaseBtn = $("returnBaseBtn");
   const pauseRiftBtn = $("pauseRiftBtn");
-  const pauseAudioBtn = $("pauseAudioBtn");
-  const pauseHapticsBtn = $("pauseHapticsBtn");
-  const pauseJoystickBtn = $("pauseJoystickBtn");
-  const pauseLeftHandBtn = $("pauseLeftHandBtn");
+  const pauseSettingsBtn = $("pauseSettingsBtn");
   const openResetBtn = $("openResetBtn");
   const hazardBanner = $("hazardBanner");
   const hazardBannerText = $("hazardBannerText");
+
+  const settingsModal = $("settingsModal");
+  const settingsBody = $("settingsBody");
+  const settingsCloseBtn = $("settingsCloseBtn");
+  const settingsAudioBtn = $("settingsAudioBtn");
+  const settingsHapticsBtn = $("settingsHapticsBtn");
+  const settingsLeftHandedBtn = $("settingsLeftHandedBtn");
+  const settingsJoystickBtns = Array.from(settingsModal.querySelectorAll("[data-joystick-size]"));
+  let settingsReturn = "title";
 
   const resetModal = $("resetModal");
   const cancelResetBtn = $("cancelResetBtn");
@@ -159,6 +163,7 @@
   let achievementFilter = "all";
   let lastTrackerSig = "";
   let lastProfileSig = "";
+  let killFeedSig = "";
 
   missionsTabs.innerHTML = C.MISSION_TRACK_ORDER.map((id) => {
     const track = C.MISSION_TRACKS[id];
@@ -194,15 +199,19 @@
     arc.style.strokeDashoffset = String(ARC_CIRCUMFERENCE * ratio);
   }
 
+  function setToggleButton(btn, enabled) {
+    if (!btn) return;
+    btn.textContent = enabled ? "ON" : "OFF";
+    btn.setAttribute("aria-pressed", String(enabled));
+    btn.classList.toggle("on", enabled);
+  }
+
   function updateAudioLabels(enabled) {
-    titleAudioBtn.textContent = enabled ? "AUDIO: ON" : "AUDIO: OFF";
-    pauseAudioBtn.textContent = enabled ? "AUDIO: ON" : "AUDIO: OFF";
-    audioBtn.textContent = enabled ? "SFX" : "OFF";
-    audioBtn.classList.toggle("muted", !enabled);
+    setToggleButton(settingsAudioBtn, enabled);
   }
 
   function updateHapticsLabel(enabled) {
-    pauseHapticsBtn.textContent = enabled ? "HAPTICS: ON" : "HAPTICS: OFF";
+    setToggleButton(settingsHapticsBtn, enabled);
   }
 
   function applyControlSettings(settings) {
@@ -214,12 +223,12 @@
     for (const s of C.CONTROL_SETTINGS.joystickSizes) {
       document.body.classList.toggle(`joy-${s}`, s === size);
     }
-    if (pauseJoystickBtn) {
-      pauseJoystickBtn.textContent = `JOYSTICK: ${C.CONTROL_SETTINGS.joystickLabels[size] || "MEDIUM"}`;
-    }
-    if (pauseLeftHandBtn) {
-      pauseLeftHandBtn.textContent = cfg.leftHanded ? "LEFT-HANDED: ON" : "LEFT-HANDED: OFF";
-    }
+    setToggleButton(settingsLeftHandedBtn, cfg.leftHanded === true);
+    settingsJoystickBtns.forEach((btn) => {
+      const active = btn.getAttribute("data-joystick-size") === size;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
   }
 
   const game = new OrbitGame(canvas, minimapCanvas, {
@@ -284,6 +293,46 @@
     profileTotal.textContent = `${summary.claimed}/${summary.total}`;
   }
 
+  function updateKillFeed(s) {
+    if (!killFeed) return;
+    const feed = Array.isArray(s.killFeed) ? s.killFeed : [];
+    const sig = feed.map((e) => e.id).join(",");
+    if (sig !== killFeedSig) {
+      killFeedSig = sig;
+      killFeed.innerHTML = "";
+      for (const e of feed) {
+        const row = document.createElement("div");
+        row.className = "kill-feed-item " + (e.tone || "laser");
+        row.dataset.kfId = String(e.id);
+        const src = document.createElement("span");
+        src.className = "kf-source";
+        src.textContent = e.source;
+        const name = document.createElement("span");
+        name.className = "kf-name";
+        name.textContent = e.name;
+        const verb = document.createElement("span");
+        verb.className = "kf-verb";
+        verb.textContent = e.verb || "DOWN";
+        row.appendChild(src);
+        row.appendChild(name);
+        row.appendChild(verb);
+        if (e.meta) {
+          const meta = document.createElement("span");
+          meta.className = "kf-meta";
+          meta.textContent = e.meta;
+          row.appendChild(meta);
+        }
+        killFeed.appendChild(row);
+      }
+    }
+    for (const e of feed) {
+      const row = killFeed.querySelector(`[data-kf-id="${e.id}"]`);
+      if (!row) continue;
+      const ratio = Math.max(0, Math.min(1, e.life / (e.maxLife || 4.5)));
+      row.style.opacity = ratio < 0.35 ? String(Math.max(0.15, ratio / 0.35)) : "1";
+    }
+  }
+
   function updateHud(s) {
     const lvl = C.getLevelInfo(s.xp);
     const inRift = !!(s.rift && s.rift.active);
@@ -294,12 +343,52 @@
     sectorBadge.style.borderColor = sector.threatColor;
     sectorBadge.style.color = sector.threatColor;
     shipNameBadge.textContent = s.stats.ship.name.toUpperCase();
+    const droneCollecting = !!(s.stats.droneActive && s.stats.salvageActive && s.droneMode === "collect");
+    const droneRepairMode = !!(s.stats.droneActive && s.stats.repairActive && s.droneMode === "repair");
+    const droneRepairing = !!(s.drone && s.drone.active && s.drone.repairing);
     droneBadge.classList.toggle("hidden", !s.stats.droneActive);
-    if (s.stats.droneActive) droneBadge.textContent = `DRONE LV${s.stats.droneLevel}`;
+    droneBadge.classList.toggle("collect", droneCollecting);
+    droneBadge.classList.toggle("repair", droneRepairMode);
+    if (s.stats.droneActive) {
+      const droneModeLabel = droneCollecting ? "COLLECT" : droneRepairMode ? "REPAIR" : "COMBAT";
+      droneBadge.textContent = `DRONE: ${droneModeLabel}`;
+      droneBadge.setAttribute("aria-label", `Drone mode ${droneModeLabel}, tap to cycle`);
+      droneBadge.setAttribute("title", `Switch drone mode (G) · LVL ${s.stats.droneLevel}`);
+      droneBadge.setAttribute("aria-pressed", droneCollecting || droneRepairMode ? "true" : "false");
+    }
+    if (hullBar) hullBar.classList.toggle("repairing", droneRepairing);
     hullText.textContent = `${Math.ceil(s.player.hull)}/${maxH}`;
     hullBar.style.width = `${Math.max(0, Math.min(100, (s.player.hull / maxH) * 100))}%`;
     shieldText.textContent = `${Math.ceil(s.player.shield)}/${maxS}`;
     shieldBar.style.width = `${Math.max(0, Math.min(100, (s.player.shield / maxS) * 100))}%`;
+    const hullRatio = maxH > 0 ? s.player.hull / maxH : 1;
+    const shieldRatio = maxS > 0 ? s.player.shield / maxS : 1;
+    const hullLow = !s.player.dead && hullRatio <= 0.3;
+    const hullCritical = !s.player.dead && hullRatio <= 0.15;
+    const shieldLow = !s.player.dead && shieldRatio <= 0.25;
+    if (telemetryPanel) {
+      telemetryPanel.classList.toggle("hull-low", hullLow);
+      telemetryPanel.classList.toggle("hull-critical", hullCritical);
+      telemetryPanel.classList.toggle("shield-low", shieldLow);
+    }
+    if (vitalWarning && vitalWarningText) {
+      const showWarn = hullLow || shieldLow;
+      vitalWarning.classList.toggle("hidden", !showWarn);
+      vitalWarning.classList.toggle("shield", showWarn && !hullLow);
+      if (showWarn) {
+        let msg;
+        if (hullLow) {
+          msg = `${hullCritical ? "HULL CRITICAL" : "HULL LOW"} · ${Math.round(hullRatio * 100)}%`;
+          if (shieldLow) msg += " · SHIELD LOW";
+        } else {
+          msg = `SHIELD LOW · ${Math.round(shieldRatio * 100)}%`;
+        }
+        if (vitalWarningText.textContent !== msg) vitalWarningText.textContent = msg;
+      } else if (vitalWarningText.textContent !== "") {
+        vitalWarningText.textContent = "";
+      }
+    }
+    updateKillFeed(s);
     creditsText.textContent = formatNum(s.credits);
     levelText.textContent = `LVL ${lvl.level}`;
     rankText.textContent = lvl.rank;
@@ -316,6 +405,9 @@
     } else if (s.inCombat) {
       statusPill.textContent = "IN COMBAT";
       statusPill.className = "status-pill combat";
+    } else if (droneRepairing) {
+      statusPill.textContent = "DRONE REPAIR";
+      statusPill.className = "status-pill repair";
     } else {
       statusPill.className = "status-pill hidden";
     }
@@ -329,20 +421,6 @@
       targetHullBar.style.width = `${Math.max(0, (s.target.hull / s.target.maxHull) * 100)}%`;
     } else {
       targetCard.classList.add("hidden");
-    }
-
-    const boss = (s.enemies || []).find((e) => e.isBoss);
-    if (boss) {
-      const phaseNames = ["", "CRYSTAL SHELL", "CORE EXPOSED", "SHARD STORM"];
-      const bossPhaseNum = boss.phase || 1;
-      bossBar.classList.remove("hidden");
-      bossName.textContent = boss.type.name.toUpperCase();
-      bossPhase.textContent = `PHASE ${bossPhaseNum} · ${phaseNames[bossPhaseNum] || "CRYSTAL SHELL"}`;
-      bossPhase.style.color = bossPhaseNum >= 3 ? "#ff8a5c" : bossPhaseNum === 2 ? "#ffd166" : "#9ffbe6";
-      bossShieldBar.style.width = `${Math.max(0, (boss.shield / boss.maxShield) * 100)}%`;
-      bossHullBar.style.width = `${Math.max(0, (boss.hull / boss.maxHull) * 100)}%`;
-    } else {
-      bossBar.classList.add("hidden");
     }
 
     fireBtn.classList.toggle("active", s.firing && !!s.target);
@@ -425,11 +503,20 @@
       const def = C.AMMO_TYPES[aid];
       const qty = def.unlimited ? null : Math.max(0, Math.floor(s.ammo[aid] || 0));
       const active = s.activeAmmoId === aid;
+      const cooldown = def.cooldown ? Math.max(0, s.rsbCooldown || 0) : 0;
       pill.classList.toggle("active", active);
       pill.classList.toggle("empty", !def.unlimited && qty <= 0);
+      pill.classList.toggle("cooldown", cooldown > 0);
       pill.style.setProperty("--ammo-color", def.color);
+      pill.setAttribute(
+        "aria-label",
+        cooldown > 0 ? `${def.label} cooldown ${cooldown.toFixed(1)} seconds` : `${def.label} ammunition`
+      );
       const qEl = pill.querySelector(".ammo-qty");
-      if (qEl) qEl.textContent = def.unlimited ? "∞" : qty > 9999 ? `${Math.floor(qty / 1000)}k` : String(qty);
+      if (qEl) {
+        if (cooldown > 0) qEl.textContent = `${cooldown.toFixed(1)}s`;
+        else qEl.textContent = def.unlimited ? "∞" : qty > 9999 ? `${Math.floor(qty / 1000)}k` : String(qty);
+      }
     });
 
     updateMissionTracker(s);
@@ -454,10 +541,7 @@
     game.launch();
   });
 
-  titleAudioBtn.addEventListener("click", () => {
-    Audio.unlock();
-    updateAudioLabels(game.toggleAudio());
-  });
+  titleSettingsBtn.addEventListener("click", () => openSettings("title"));
 
   // Hangar rendering
   function renderHangar() {
@@ -537,6 +621,14 @@
         const cost = C.getUpgradeCost(id, lvl);
         const maxed = cost === null;
         const bonusPct = Math.round(lvl * u.bonusPerLevel * 100);
+        const reqDef = u.requiresUpgrade ? C.UPGRADES[u.requiresUpgrade] : null;
+        const locked = !!reqDef && (s.upgrades[u.requiresUpgrade] || 0) < 1;
+        const effectText =
+          id === "salvage"
+            ? `Current radius: <strong>${lvl > 0 ? s.stats.salvageRange : 0} px</strong> (${u.short})`
+            : id === "repair"
+              ? `Current repair: <strong>+${lvl > 0 ? s.stats.repairRate : 0} HULL/s</strong> (${u.short})`
+              : `Current bonus: <strong>+${bonusPct}%</strong> (${u.short})`;
         let pips = "";
         for (let i = 0; i < u.maxLevel; i++) {
           pips += `<span class="pip${i < lvl ? " filled" : ""}"></span>`;
@@ -547,11 +639,11 @@
               <h3>${u.name.toUpperCase()}</h3>
               <span class="badge${maxed ? " active" : ""}">LVL ${lvl}/${u.maxLevel}</span>
             </div>
-            <div class="upgrade-effect">${u.description}<br>Current bonus: <strong>+${bonusPct}%</strong> (${u.short})</div>
+            <div class="upgrade-effect">${u.description}<br>${effectText}</div>
             <div class="pips">${pips}</div>
             <div class="upgrade-foot">
-              <div class="ship-price">${maxed ? "MAXED OUT" : `COST <strong>${formatNum(cost)} CR</strong>`}</div>
-              <button class="btn-primary" type="button" data-upgrade-id="${id}"${maxed || s.credits < cost ? " disabled" : ""}>${maxed ? "MAX" : "UPGRADE"}</button>
+              <div class="ship-price">${locked ? `LOCKED · REQUIRES ${reqDef.name.toUpperCase()} LVL 1` : maxed ? "MAXED OUT" : `COST <strong>${formatNum(cost)} CR</strong>`}</div>
+              <button class="btn-primary" type="button" data-upgrade-id="${id}"${locked || maxed || s.credits < cost ? " disabled" : ""}>${locked ? "LOCKED" : maxed ? "MAX" : "UPGRADE"}</button>
             </div>
           </article>
         `;
@@ -681,6 +773,7 @@
   }
 
   function openHangar(tab) {
+    cancelAimGesture();
     Audio.unlock();
     Audio.uiClick();
     pauseModal.classList.add("hidden");
@@ -802,6 +895,7 @@
   }
 
   function openMissions(trackId) {
+    cancelAimGesture();
     Audio.unlock();
     Audio.uiClick();
     pauseModal.classList.add("hidden");
@@ -1059,6 +1153,7 @@
   }
 
   function openProfile(tab) {
+    cancelAimGesture();
     Audio.unlock();
     Audio.uiClick();
     pauseModal.classList.add("hidden");
@@ -1183,6 +1278,8 @@
       const id = equipBtn.getAttribute("data-ammo-equip");
       if (game.selectAmmo(id)) {
         hangarMessage.textContent = `${C.AMMO_TYPES[id].name} equipped.`;
+      } else if (id === "x6" && (game.state.rsbCooldown || 0) > 0) {
+        hangarMessage.textContent = `RSB cooling down (${(game.state.rsbCooldown || 0).toFixed(1)}s).`;
       }
       renderHangar();
       return;
@@ -1226,6 +1323,7 @@
 
   // Pause & Reset modals
   function openPause() {
+    cancelAimGesture();
     Audio.unlock();
     Audio.uiClick();
     const info = C.getLevelInfo(game.state.xp);
@@ -1260,7 +1358,29 @@
     game.setPaused(false);
   }
 
+  function openSettings(origin) {
+    cancelAimGesture();
+    Audio.unlock();
+    Audio.uiClick();
+    settingsReturn = origin === "pause" ? "pause" : "title";
+    if (settingsReturn === "pause") pauseModal.classList.add("hidden");
+    updateAudioLabels(game.state.settings.audio);
+    updateHapticsLabel(game.state.settings.haptics);
+    applyControlSettings(game.state.settings);
+    settingsModal.classList.remove("hidden");
+    if (settingsBody) settingsBody.scrollTop = 0;
+  }
+
+  function closeSettings() {
+    Audio.uiClick();
+    settingsModal.classList.add("hidden");
+    if (settingsReturn === "pause") {
+      pauseModal.classList.remove("hidden");
+    }
+  }
+
   function enterRiftTrials() {
+    cancelAimGesture();
     Audio.unlock();
     Audio.uiClick();
     pauseModal.classList.add("hidden");
@@ -1270,6 +1390,12 @@
   }
 
   menuBtn.addEventListener("click", openPause);
+  droneBadge.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    if (game.state.mode !== "playing") return;
+    Audio.unlock();
+    game.toggleDroneMode();
+  });
   pauseCloseBtn.addEventListener("click", closePause);
   resumeBtn.addEventListener("click", closePause);
   pauseHangarBtn.addEventListener("click", () => openHangar("ships"));
@@ -1289,24 +1415,24 @@
     game.setPaused(false);
     game.returnToBase();
   });
-  audioBtn.addEventListener("click", () => {
+  pauseSettingsBtn.addEventListener("click", () => openSettings("pause"));
+  settingsCloseBtn.addEventListener("click", closeSettings);
+  settingsAudioBtn.addEventListener("click", () => {
     Audio.unlock();
     updateAudioLabels(game.toggleAudio());
   });
-  pauseAudioBtn.addEventListener("click", () => {
-    Audio.unlock();
-    updateAudioLabels(game.toggleAudio());
-  });
-  pauseHapticsBtn.addEventListener("click", () => {
+  settingsHapticsBtn.addEventListener("click", () => {
     updateHapticsLabel(game.toggleHaptics());
   });
-  pauseJoystickBtn.addEventListener("click", () => {
-    game.cycleJoystickSize();
-    applyControlSettings(game.state.settings);
-  });
-  pauseLeftHandBtn.addEventListener("click", () => {
+  settingsLeftHandedBtn.addEventListener("click", () => {
     game.toggleLeftHanded();
     applyControlSettings(game.state.settings);
+  });
+  settingsJoystickBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      game.setJoystickSize(btn.getAttribute("data-joystick-size"));
+      applyControlSettings(game.state.settings);
+    });
   });
   openResetBtn.addEventListener("click", () => {
     Audio.uiClick();
@@ -1319,6 +1445,7 @@
     openPause();
   });
   confirmResetBtn.addEventListener("click", () => {
+    game.disableSaving();
     Storage.clear();
     global.location.reload();
   });
@@ -1395,25 +1522,69 @@
   });
   joystick.addEventListener("pointercancel", resetJoy);
 
-  // LOCK button: quick tap cycles nearest hostile; hold & drag aims targeting cone
+  // LOCK button: quick tap cycles nearest hostile; hold or drag aims targeting cone
   let aimId = null;
   let aimMoved = false;
+  let aimOpened = false;
   let aimStartX = 0;
   let aimStartY = 0;
+  let aimAngle = 0;
+  let aimHoldTimer = null;
+
+  function clearAimHoldTimer() {
+    if (aimHoldTimer !== null) {
+      clearTimeout(aimHoldTimer);
+      aimHoldTimer = null;
+    }
+  }
+
+  function resetAimCone() {
+    game.state.aim.active = false;
+    game.state.aim.candidate = null;
+    game.state.aim.fade = 0;
+    lockBtn.classList.remove("aiming");
+  }
+
+  function cancelAimGesture() {
+    clearAimHoldTimer();
+    aimId = null;
+    aimMoved = false;
+    aimOpened = false;
+    resetAimCone();
+  }
+
+  function openAimCone() {
+    if (aimOpened || aimId === null) return;
+    aimOpened = true;
+    clearAimHoldTimer();
+    const aim = game.state.aim;
+    aim.active = true;
+    aim.fade = 0;
+    aim.angle = aimAngle;
+    aim.candidate = null;
+    game.updateAimCandidate();
+    lockBtn.classList.add("aiming");
+  }
+
   lockBtn.addEventListener("pointerdown", (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
     Audio.unlock();
+    clearAimHoldTimer();
+    resetAimCone();
     aimId = ev.pointerId;
     aimMoved = false;
+    aimOpened = false;
     aimStartX = ev.clientX;
     aimStartY = ev.clientY;
-    game.state.aim.active = true;
-    game.state.aim.angle = game.state.target
+    aimAngle = game.state.target
       ? Math.atan2(game.state.target.y - game.state.player.y, game.state.target.x - game.state.player.x)
       : game.state.player.angle;
-    game.state.aim.candidate = null;
-    lockBtn.classList.add("aiming");
+    const delay = Math.max(0, Number(C.WORLD.aimConeOpenDelayMs) || 0);
+    aimHoldTimer = setTimeout(() => {
+      aimHoldTimer = null;
+      openAimCone();
+    }, delay);
     lockBtn.setPointerCapture(ev.pointerId);
   }, { passive: false });
   lockBtn.addEventListener("pointermove", (ev) => {
@@ -1422,15 +1593,22 @@
     const r = lockBtn.getBoundingClientRect();
     const dx = ev.clientX - (r.left + r.width / 2);
     const dy = ev.clientY - (r.top + r.height / 2);
-    if (Math.hypot(ev.clientX - aimStartX, ev.clientY - aimStartY) > 14) {
-      aimMoved = true;
-    }
     if (Math.hypot(dx, dy) > 10) {
-      game.state.aim.angle = Math.atan2(dy, dx);
+      aimAngle = Math.atan2(dy, dx);
+    }
+    const dragThreshold = Number(C.WORLD.aimDragThreshold) || 0;
+    if (Math.hypot(ev.clientX - aimStartX, ev.clientY - aimStartY) > dragThreshold) {
+      aimMoved = true;
+      openAimCone();
+    }
+    if (aimOpened) {
+      game.state.aim.angle = aimAngle;
+      game.updateAimCandidate();
     }
   }, { passive: false });
   function endAim(ev, commit) {
     if (ev && ev.pointerId !== aimId) return;
+    clearAimHoldTimer();
     if (commit) {
       if (aimMoved && game.state.aim.candidate) {
         game.lockTarget(game.state.aim.candidate, true);
@@ -1439,12 +1617,15 @@
       }
     }
     aimId = null;
-    game.state.aim.active = false;
-    game.state.aim.candidate = null;
-    lockBtn.classList.remove("aiming");
+    aimMoved = false;
+    aimOpened = false;
+    resetAimCone();
   }
   lockBtn.addEventListener("pointerup", (ev) => endAim(ev, true));
   lockBtn.addEventListener("pointercancel", (ev) => endAim(ev, false));
+  lockBtn.addEventListener("lostpointercapture", (ev) => {
+    if (aimId !== null) endAim(ev, false);
+  });
 
   fireBtn.addEventListener("pointerdown", (ev) => {
     ev.preventDefault();
@@ -1480,6 +1661,8 @@
       if (!resetModal.classList.contains("hidden")) {
         resetModal.classList.add("hidden");
         openPause();
+      } else if (!settingsModal.classList.contains("hidden")) {
+        closeSettings();
       } else if (!profileModal.classList.contains("hidden")) {
         closeProfile();
       } else if (!missionsModal.classList.contains("hidden")) {
@@ -1514,6 +1697,9 @@
     else if (key === "c") openMissions();
     else if (key === "p") openProfile("pilot");
     else if (key === "m") updateAudioLabels(game.toggleAudio());
+    else if (key === "g") {
+      if (!ev.repeat) game.toggleDroneMode();
+    }
   });
   global.addEventListener("keyup", (ev) => {
     game.input.keys[ev.key.toLowerCase()] = false;
@@ -1525,6 +1711,7 @@
   global.addEventListener("beforeunload", () => game.saveNow());
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
+      cancelAimGesture();
       game.saveNow();
       Audio.pause();
     } else {
@@ -1537,6 +1724,10 @@
     if (!resetModal.classList.contains("hidden")) {
       resetModal.classList.add("hidden");
       openPause();
+      return true;
+    }
+    if (!settingsModal.classList.contains("hidden")) {
+      closeSettings();
       return true;
     }
     if (!profileModal.classList.contains("hidden")) {

@@ -124,6 +124,13 @@
       } else if (ammoId === "x3") {
         this.tone("sawtooth", 560 + jitter, 120, 0.16, 0.23);
         this.tone("square", 980 + jitter, 240, 0.11, 0.12);
+      } else if (ammoId === "x4") {
+        this.tone("triangle", 1280 + jitter, 420, 0.1, 0.16);
+        this.tone("sine", 1860 + jitter, 620, 0.08, 0.11);
+      } else if (ammoId === "x6") {
+        this.noiseBurst(0.16, 2100, 0.2, "bandpass");
+        this.tone("sawtooth", 380 + jitter, 90, 0.22, 0.28);
+        this.tone("sine", 1320 + jitter, 320, 0.14, 0.14);
       } else if (ammoId === "sab") {
         this.tone("sine", 980 + jitter, 420, 0.14, 0.15);
         this.tone("triangle", 460, 860, 0.12, 0.1);
@@ -261,6 +268,18 @@
       this.tone("sawtooth", 140, 780, 0.34, 0.16, 0);
       this.tone("triangle", 520, 1480, 0.32, 0.15, 0.09);
       this.tone("sine", 1040, 420, 0.28, 0.14, 0.28);
+    }
+
+    lowHullWarning(severe) {
+      const base = severe ? 880 : 660;
+      this.tone("square", base, base * 0.82, 0.1, severe ? 0.11 : 0.075, 0);
+      this.tone("square", base, base * 0.82, 0.1, severe ? 0.1 : 0.065, 0.16);
+      if (severe) this.tone("sawtooth", base * 0.5, base * 0.42, 0.2, 0.06, 0.3);
+    }
+
+    lowShieldWarning() {
+      this.tone("sine", 520, 380, 0.14, 0.06, 0);
+      this.tone("triangle", 390, 300, 0.16, 0.045, 0.12);
     }
 
     hazardAlert(type) {

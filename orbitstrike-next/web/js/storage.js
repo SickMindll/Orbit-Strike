@@ -28,13 +28,15 @@
   }
 
   function defaultUpgrades() {
-    return { laser: 0, shield: 0, hull: 0, engine: 0, drone: 0 };
+    return { laser: 0, shield: 0, hull: 0, engine: 0, drone: 0, salvage: 0, repair: 0 };
   }
 
   function defaultAmmo() {
     return {
       x2: C.AMMO_TYPES.x2.starterQty,
       x3: C.AMMO_TYPES.x3.starterQty,
+      x4: C.AMMO_TYPES.x4.starterQty,
+      x6: C.AMMO_TYPES.x6.starterQty,
       sab: C.AMMO_TYPES.sab.starterQty
     };
   }
@@ -102,6 +104,7 @@
       activeShipId: C.DEFAULT_SHIP_ID,
       ownedShipIds: [C.DEFAULT_SHIP_ID],
       activeAmmoId: C.DEFAULT_AMMO_ID,
+      rsbReturnAmmoId: null,
       ammo: defaultAmmo(),
       upgrades: defaultUpgrades(),
       modules: [],
@@ -116,6 +119,7 @@
         hull: ship.hull,
         shield: ship.shield
       },
+      droneMode: "combat",
       settings: {
         audio: true,
         haptics: true,
@@ -167,8 +171,9 @@
 
     const ammo = defaultAmmo();
     if (raw.ammo && typeof raw.ammo === "object") {
-      for (const id of ["x2", "x3", "sab"]) {
-        ammo[id] = Math.floor(safeNumber(raw.ammo[id], ammo[id], 0, 999999));
+      for (const id of ["x2", "x3", "x4", "x6", "sab"]) {
+        const fallback = id === "x4" || id === "x6" ? 0 : ammo[id];
+        ammo[id] = Math.floor(safeNumber(raw.ammo[id], fallback, 0, 999999));
       }
     }
     const activeAmmoId =
@@ -177,6 +182,17 @@
       (C.AMMO_TYPES[raw.activeAmmoId].unlimited || ammo[raw.activeAmmoId] > 0)
         ? raw.activeAmmoId
         : C.DEFAULT_AMMO_ID;
+    let rsbReturnAmmoId = null;
+    if (activeAmmoId === "x6") {
+      const rid = raw.rsbReturnAmmoId;
+      rsbReturnAmmoId =
+        typeof rid === "string" &&
+        rid !== "x6" &&
+        Object.prototype.hasOwnProperty.call(C.AMMO_TYPES, rid) &&
+        (C.AMMO_TYPES[rid].unlimited || ammo[rid] > 0)
+          ? rid
+          : C.DEFAULT_AMMO_ID;
+    }
 
     const moduleInv = normalizeModuleInventory(raw.modules, raw.nextModuleUid);
     const moduleLoadouts = normalizeModuleLoadouts(raw.moduleLoadouts, moduleInv.items);
@@ -185,6 +201,12 @@
     const playerIn = raw.player && typeof raw.player === "object" ? raw.player : {};
     const settingsIn = raw.settings && typeof raw.settings === "object" ? raw.settings : {};
 
+    const droneMode =
+      raw.droneMode === "collect" && stats.salvageActive
+        ? "collect"
+        : raw.droneMode === "repair" && stats.repairActive
+          ? "repair"
+          : "combat";
     const credits = Math.floor(safeNumber(raw.credits, base.credits, 0, 999999999));
     const xp = Math.floor(safeNumber(raw.xp, 0, 0, 999999999));
     const kills = Math.floor(safeNumber(raw.kills, 0, 0, 999999999));
@@ -217,6 +239,7 @@
       activeShipId,
       ownedShipIds: uniqueOwned,
       activeAmmoId,
+      rsbReturnAmmoId,
       ammo,
       upgrades,
       modules: moduleInv.items,
@@ -231,6 +254,7 @@
         hull: safeNumber(playerIn.hull, stats.maxHull, 0, stats.maxHull),
         shield: safeNumber(playerIn.shield, stats.maxShield, 0, stats.maxShield)
       },
+      droneMode,
       settings: {
         audio: settingsIn.audio !== false,
         haptics: settingsIn.haptics !== false,
@@ -294,6 +318,39 @@
     try {
       const moduleInv = normalizeModuleInventory(payload.modules, payload.nextModuleUid);
       const moduleLoadouts = normalizeModuleLoadouts(payload.moduleLoadouts, moduleInv.items);
+      const upg = payload.upgrades || {};
+      const hasDrone = Math.floor(Number(upg.drone) || 0) >= 1;
+      const droneMode =
+        payload.droneMode === "collect" && hasDrone && Math.floor(Number(upg.salvage) || 0) >= 1
+          ? "collect"
+          : payload.droneMode === "repair" && hasDrone && Math.floor(Number(upg.repair) || 0) >= 1
+            ? "repair"
+            : "combat";
+      const ammoRecord = {
+        x2: Math.max(0, Math.floor((payload.ammo && payload.ammo.x2) || 0)),
+        x3: Math.max(0, Math.floor((payload.ammo && payload.ammo.x3) || 0)),
+        x4: Math.max(0, Math.floor((payload.ammo && payload.ammo.x4) || 0)),
+        x6: Math.max(0, Math.floor((payload.ammo && payload.ammo.x6) || 0)),
+        sab: Math.max(0, Math.floor((payload.ammo && payload.ammo.sab) || 0))
+      };
+      let activeAmmoId = payload.activeAmmoId || C.DEFAULT_AMMO_ID;
+      if (
+        !Object.prototype.hasOwnProperty.call(C.AMMO_TYPES, activeAmmoId) ||
+        (!C.AMMO_TYPES[activeAmmoId].unlimited && ammoRecord[activeAmmoId] <= 0)
+      ) {
+        activeAmmoId = C.DEFAULT_AMMO_ID;
+      }
+      let rsbReturnAmmoId = null;
+      if (activeAmmoId === "x6") {
+        const rid = payload.rsbReturnAmmoId;
+        rsbReturnAmmoId =
+          typeof rid === "string" &&
+          rid !== "x6" &&
+          Object.prototype.hasOwnProperty.call(C.AMMO_TYPES, rid) &&
+          (C.AMMO_TYPES[rid].unlimited || ammoRecord[rid] > 0)
+            ? rid
+            : C.DEFAULT_AMMO_ID;
+      }
       const record = {
         version: SAVE_VERSION,
         savedAt: Date.now(),
@@ -303,12 +360,9 @@
         kills: Math.max(0, Math.floor(payload.kills)),
         activeShipId: payload.activeShipId,
         ownedShipIds: payload.ownedShipIds.slice(),
-        activeAmmoId: payload.activeAmmoId || C.DEFAULT_AMMO_ID,
-        ammo: {
-          x2: Math.max(0, Math.floor((payload.ammo && payload.ammo.x2) || 0)),
-          x3: Math.max(0, Math.floor((payload.ammo && payload.ammo.x3) || 0)),
-          sab: Math.max(0, Math.floor((payload.ammo && payload.ammo.sab) || 0))
-        },
+        activeAmmoId,
+        rsbReturnAmmoId,
+        ammo: ammoRecord,
         upgrades: Object.assign({}, payload.upgrades),
         modules: moduleInv.items,
         moduleLoadouts,
@@ -322,6 +376,7 @@
           hull: Math.round(payload.player.hull * 10) / 10,
           shield: Math.round(payload.player.shield * 10) / 10
         },
+        droneMode,
         settings: {
           audio: !!payload.settings.audio,
           haptics: !!payload.settings.haptics,

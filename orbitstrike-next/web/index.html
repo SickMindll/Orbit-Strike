@@ -20,7 +20,7 @@
         <div id="titleSaveChip" class="save-chip hidden"></div>
         <div class="title-actions">
           <button id="launchBtn" class="btn-primary" type="button">LAUNCH</button>
-          <button id="titleAudioBtn" class="btn-ghost" type="button">AUDIO: ON</button>
+          <button id="titleSettingsBtn" class="btn-ghost" type="button">SETTINGS</button>
         </div>
         <div class="title-hints">
           <span>Touch: Joystick · Tap space to fly · Hold LOCK to aim</span>
@@ -28,7 +28,7 @@
           <span>Pause menu: RIFT TRIALS endless survival · local best scores saved</span>
         </div>
       </div>
-      <div class="title-version">v2.4.0 · OFFLINE</div>
+      <div class="title-version">v2.8.4 · OFFLINE</div>
     </section>
 
     <!-- In-Game HUD -->
@@ -40,17 +40,19 @@
             <span class="brand-name">ORBITSTRIKE</span>
             <span id="sectorBadge" class="sector-badge">A-1</span>
             <span id="shipNameBadge" class="ship-badge">VIPER</span>
-            <span id="droneBadge" class="drone-badge hidden">DRONE</span>
           </div>
           <div class="bars-grid">
-            <div class="stat-bar">
+            <div class="stat-bar hull-stat">
               <div class="stat-bar-head"><span>HULL</span><span id="hullText">120/120</span></div>
               <div class="bar-track"><i id="hullBar" class="bar-fill hull"></i></div>
             </div>
-            <div class="stat-bar">
+            <div class="stat-bar shield-stat">
               <div class="stat-bar-head"><span>SHIELD</span><span id="shieldText">80/80</span></div>
               <div class="bar-track"><i id="shieldBar" class="bar-fill shield"></i></div>
             </div>
+          </div>
+          <div id="vitalWarning" class="vital-warning hidden" role="status" aria-live="polite">
+            <span id="vitalWarningText">HULL LOW</span>
           </div>
           <div class="economy-row">
             <span class="econ-item credits"><i class="dot-gold"></i><strong id="creditsText">1,500</strong></span>
@@ -89,6 +91,7 @@
           </div>
         </div>
         <div id="statusPill" class="status-pill hidden">SAFE ZONE</div>
+        <div id="killFeed" class="kill-feed" aria-live="polite"></div>
       </header>
 
       <!-- Top-Center Locked Target Card -->
@@ -103,36 +106,18 @@
         <div class="bar-track thin"><i id="targetHullBar" class="bar-fill enemy"></i></div>
       </div>
 
-      <!-- Sector Boss Bar -->
-      <div id="bossBar" class="hud-panel boss-bar hidden" aria-live="polite">
-        <div class="boss-head">
-          <span id="bossName" class="boss-name">SHARD WARDEN</span>
-          <span id="bossPhase" class="boss-phase">PHASE 1 · CRYSTAL SHELL</span>
-        </div>
-        <div class="bar-track"><i id="bossShieldBar" class="bar-fill shield"></i></div>
-        <div class="bar-track boss-hull-track"><i id="bossHullBar" class="bar-fill boss-hull"></i></div>
-      </div>
-
       <!-- Top-Right Minimap & Action Icons -->
       <aside class="hud-top-right">
         <div class="hud-panel minimap-panel">
           <canvas id="minimapCanvas" width="144" height="144" aria-label="Sector minimap"></canvas>
         </div>
         <div class="quick-buttons">
+          <button id="droneBadge" class="drone-badge drone-mode-btn hidden" type="button" aria-label="Toggle drone mode" title="Switch drone mode (G)">DRONE: COMBAT</button>
           <button id="hangarBtn" class="hud-btn" type="button">HANGAR</button>
           <button id="profileBtn" class="hud-btn icon-btn profile-btn" type="button" aria-label="Open pilot profile">PILOT<i id="profileReadyDot" class="profile-ready-dot hidden"></i></button>
-          <button id="audioBtn" class="hud-btn icon-btn" type="button" aria-label="Toggle audio">SFX</button>
           <button id="menuBtn" class="hud-btn icon-btn" type="button" aria-label="Open menu">☰</button>
         </div>
       </aside>
-
-      <!-- Bottom-Center Laser Ammo Quick-Switch Bar -->
-      <div id="ammoStrip" class="ammo-strip" role="group" aria-label="Laser ammunition selector">
-        <button class="ammo-pill active" type="button" data-ammo-id="x1"><span class="ammo-code">x1</span><span class="ammo-qty">∞</span></button>
-        <button class="ammo-pill" type="button" data-ammo-id="x2"><span class="ammo-code">x2</span><span class="ammo-qty">200</span></button>
-        <button class="ammo-pill" type="button" data-ammo-id="x3"><span class="ammo-code">x3</span><span class="ammo-qty">75</span></button>
-        <button class="ammo-pill" type="button" data-ammo-id="sab"><span class="ammo-code">SAB</span><span class="ammo-qty">100</span></button>
-      </div>
 
       <!-- Contextual Jump Gate Button -->
       <button id="jumpGateBtn" class="jump-gate-btn hidden" type="button">JUMP -> A-2</button>
@@ -174,6 +159,15 @@
           </svg>
           <span class="action-label">LOCK</span>
         </button>
+        <!-- Right-Side Round Ammo Arc -->
+        <div id="ammoStrip" class="ammo-strip" role="group" aria-label="Laser ammunition selector">
+          <button class="ammo-pill active" type="button" data-ammo-id="x1"><span class="ammo-code">x1</span><span class="ammo-qty">∞</span></button>
+          <button class="ammo-pill" type="button" data-ammo-id="x2"><span class="ammo-code">x2</span><span class="ammo-qty">200</span></button>
+          <button class="ammo-pill" type="button" data-ammo-id="x3"><span class="ammo-code">x3</span><span class="ammo-qty">75</span></button>
+          <button class="ammo-pill" type="button" data-ammo-id="x4"><span class="ammo-code">x4</span><span class="ammo-qty">50</span></button>
+          <button class="ammo-pill" type="button" data-ammo-id="x6" title="x6 RSB · heavy beam · 3s cooldown"><span class="ammo-code">x6</span><span class="ammo-qty">20</span></button>
+          <button class="ammo-pill" type="button" data-ammo-id="sab"><span class="ammo-code">SAB</span><span class="ammo-qty">100</span></button>
+        </div>
       </div>
     </div>
 
@@ -312,12 +306,66 @@
               <button id="returnBaseBtn" class="btn-ghost" type="button">BASE</button>
             </div>
             <button id="pauseRiftBtn" class="btn-ghost menu-span-2 rift-menu-btn" type="button">RIFT TRIALS</button>
-            <button id="pauseJoystickBtn" class="btn-ghost" type="button">JOYSTICK: MEDIUM</button>
-            <button id="pauseLeftHandBtn" class="btn-ghost" type="button">LEFT-HANDED: OFF</button>
-            <button id="pauseAudioBtn" class="btn-ghost" type="button">AUDIO: ON</button>
-            <button id="pauseHapticsBtn" class="btn-ghost" type="button">HAPTICS: ON</button>
+            <button id="pauseSettingsBtn" class="btn-ghost menu-span-2" type="button">SETTINGS</button>
             <button id="openResetBtn" class="btn-danger-ghost menu-span-2" type="button">RESET PROGRESS</button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Settings Modal -->
+    <div id="settingsModal" class="modal-backdrop modal-sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="pause-panel settings-panel">
+        <header class="hangar-head pause-head">
+          <div class="hangar-title-group">
+            <div class="modal-eyebrow hangar-eyebrow">FLIGHT COMPUTER</div>
+            <h2 id="settingsTitle" class="modal-title">SETTINGS</h2>
+          </div>
+          <button id="settingsCloseBtn" class="hud-btn close-btn" type="button">BACK</button>
+        </header>
+        <div id="settingsBody" class="pause-body settings-body">
+          <section class="settings-group" aria-labelledby="settingsAudioGroup">
+            <div id="settingsAudioGroup" class="settings-group-title">AUDIO</div>
+            <div class="settings-row">
+              <div class="settings-copy">
+                <strong>SOUND EFFECTS</strong>
+                <span>Laser fire, engines, pickups and interface alerts</span>
+              </div>
+              <button id="settingsAudioBtn" class="settings-toggle" type="button" aria-pressed="true">ON</button>
+            </div>
+          </section>
+          <section class="settings-group" aria-labelledby="settingsControlsGroup">
+            <div id="settingsControlsGroup" class="settings-group-title">CONTROLS</div>
+            <div class="settings-row">
+              <div class="settings-copy">
+                <strong>JOYSTICK SIZE</strong>
+                <span>Virtual flight stick footprint on the HUD</span>
+              </div>
+              <div class="settings-segmented" role="group" aria-label="Joystick size">
+                <button class="settings-seg" type="button" data-joystick-size="small">SMALL</button>
+                <button class="settings-seg" type="button" data-joystick-size="medium">MEDIUM</button>
+                <button class="settings-seg" type="button" data-joystick-size="large">LARGE</button>
+              </div>
+            </div>
+            <div class="settings-row">
+              <div class="settings-copy">
+                <strong>LEFT-HANDED LAYOUT</strong>
+                <span>Swap the joystick and action cluster sides</span>
+              </div>
+              <button id="settingsLeftHandedBtn" class="settings-toggle" type="button" aria-pressed="false">OFF</button>
+            </div>
+          </section>
+          <section class="settings-group" aria-labelledby="settingsFeedbackGroup">
+            <div id="settingsFeedbackGroup" class="settings-group-title">FEEDBACK</div>
+            <div class="settings-row">
+              <div class="settings-copy">
+                <strong>HAPTICS</strong>
+                <span>Vibration feedback on hits, boosts and actions</span>
+              </div>
+              <button id="settingsHapticsBtn" class="settings-toggle" type="button" aria-pressed="true">ON</button>
+            </div>
+          </section>
+          <p id="settingsNote" class="settings-note">Settings save automatically. Every option lives here.</p>
         </div>
       </div>
     </div>

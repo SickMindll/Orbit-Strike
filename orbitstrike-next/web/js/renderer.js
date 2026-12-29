@@ -124,13 +124,31 @@
       }
     }
 
-    drawDroneSprite(ctx, drone, stats, time) {
+    drawDroneSprite(ctx, drone, stats, time, mode) {
       if (!drone || !stats || !stats.droneActive) return;
       const accent = stats.ship && stats.ship.accent ? stats.ship.accent : "#ffd166";
       const laser = stats.ship && stats.ship.laserColor ? stats.ship.laserColor : "#7ef7ff";
       const pulse = 0.5 + 0.5 * Math.abs(Math.sin(time * 4.2));
       ctx.save();
       ctx.translate(drone.x, drone.y);
+      if ((mode === "collect" && !drone.fetching) || mode === "repair") {
+        ctx.save();
+        const ringPulse = 0.55 + 0.45 * Math.abs(Math.sin(time * 3.4));
+        const ringRgb = mode === "repair" ? "126, 255, 176" : "126, 247, 212";
+        ctx.strokeStyle = `rgba(${ringRgb}, ${0.35 + ringPulse * 0.35})`;
+        ctx.lineWidth = 1.25;
+        ctx.setLineDash([4.5, 4]);
+        ctx.lineDashOffset = time * 16;
+        ctx.beginPath();
+        ctx.arc(0, 0, 15.5 + ringPulse * 1.4, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = `rgba(${ringRgb}, ${0.5 + ringPulse * 0.35})`;
+        ctx.beginPath();
+        ctx.arc(0, -16.2 - ringPulse * 1.2, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
       ctx.globalAlpha = 0.14 + pulse * 0.1;
       ctx.fillStyle = accent;
       ctx.beginPath();
@@ -2484,9 +2502,10 @@
     drawGateIndicators(ctx, w, h, state, sector) {
       if (state.mode !== "playing" || !sector.gates.length) return;
       const pad = 28;
+      const zoom = C.WORLD.cameraZoom || 1;
       for (const gate of sector.gates) {
-        const sx = gate.x - state.camX;
-        const sy = gate.y - state.camY;
+        const sx = (gate.x - state.camX) * zoom;
+        const sy = (gate.y - state.camY) * zoom;
         if (sx >= 16 && sx <= w - 16 && sy >= 16 && sy <= h - 16) continue;
 
         const cx = w / 2;
@@ -3348,13 +3367,17 @@
 
       this.drawAmbientMotes(ctx, w, h, sector, camX, camY, time);
 
+      const zoom = C.WORLD.cameraZoom || 1;
+      const viewWWorld = w / zoom;
+      const viewHWorld = h / zoom;
       ctx.save();
+      ctx.scale(zoom, zoom);
       ctx.translate(-camX, -camY);
 
       const viewLeft = camX;
       const viewTop = camY;
-      const viewRight = camX + w;
-      const viewBottom = camY + h;
+      const viewRight = camX + viewWWorld;
+      const viewBottom = camY + viewHWorld;
 
       for (const n of pal.nebulae) {
         if (n.x + n.rx < viewLeft || n.x - n.rx > viewRight || n.y + n.ry < viewTop || n.y - n.ry > viewBottom) {
@@ -3487,23 +3510,27 @@
       }
 
       if (state.aim && state.aim.active && !state.player.dead) {
-        const range = C.WORLD.aimConeRange;
-        const a1 = state.aim.angle - C.WORLD.aimConeHalfAngle;
-        const a2 = state.aim.angle + C.WORLD.aimConeHalfAngle;
-        ctx.save();
-        const ag = ctx.createRadialGradient(state.player.x, state.player.y, 16, state.player.x, state.player.y, range);
-        ag.addColorStop(0, "rgba(56, 226, 255, 0.24)");
-        ag.addColorStop(1, "rgba(56, 226, 255, 0.03)");
-        ctx.fillStyle = ag;
-        ctx.strokeStyle = "rgba(116, 240, 255, 0.8)";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(state.player.x, state.player.y);
-        ctx.arc(state.player.x, state.player.y, range, a1, a2);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
+        const aimFade = Math.max(0, Math.min(1, state.aim.fade == null ? 1 : state.aim.fade));
+        if (aimFade > 0) {
+          const range = C.WORLD.aimConeRange;
+          const a1 = state.aim.angle - C.WORLD.aimConeHalfAngle;
+          const a2 = state.aim.angle + C.WORLD.aimConeHalfAngle;
+          ctx.save();
+          ctx.globalAlpha = aimFade;
+          const ag = ctx.createRadialGradient(state.player.x, state.player.y, 16, state.player.x, state.player.y, range);
+          ag.addColorStop(0, "rgba(56, 226, 255, 0.24)");
+          ag.addColorStop(1, "rgba(56, 226, 255, 0.03)");
+          ctx.fillStyle = ag;
+          ctx.strokeStyle = "rgba(116, 240, 255, 0.8)";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(state.player.x, state.player.y);
+          ctx.arc(state.player.x, state.player.y, range, a1, a2);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
       }
 
       this.drawAsteroids(ctx, sector, viewLeft, viewTop, viewRight, viewBottom, time);
@@ -3745,13 +3772,17 @@
         if (e.x < viewLeft - 80 || e.x > viewRight + 80 || e.y < viewTop - 80 || e.y > viewBottom + 80) continue;
 
         if (state.aim && state.aim.active && state.aim.candidate === e) {
-          ctx.save();
-          ctx.strokeStyle = "#ffe277";
-          ctx.lineWidth = 2.4;
-          ctx.beginPath();
-          ctx.arc(e.x, e.y, e.type.radius + 11, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.restore();
+          const aimFade = Math.max(0, Math.min(1, state.aim.fade == null ? 1 : state.aim.fade));
+          if (aimFade > 0) {
+            ctx.save();
+            ctx.globalAlpha = aimFade;
+            ctx.strokeStyle = "#ffe277";
+            ctx.lineWidth = 2.4;
+            ctx.beginPath();
+            ctx.arc(e.x, e.y, e.type.radius + 11, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
         }
 
         if (state.target === e) {
@@ -3868,7 +3899,72 @@
       }
 
       if (!state.player.dead && state.stats && state.stats.droneActive && state.drone) {
-        this.drawDroneSprite(ctx, state.drone, state.stats, time);
+        const drone = state.drone;
+        if (drone.fetching && Number.isFinite(drone.fetchX) && Number.isFinite(drone.fetchY)) {
+          const pulse = 0.72 + 0.28 * Math.sin(time * 8.5);
+          ctx.save();
+          ctx.lineCap = "round";
+          ctx.strokeStyle = `rgba(126, 247, 212, ${0.22 + pulse * 0.16})`;
+          ctx.lineWidth = 4.4;
+          ctx.beginPath();
+          ctx.moveTo(drone.x, drone.y);
+          ctx.lineTo(drone.fetchX, drone.fetchY);
+          ctx.stroke();
+          ctx.strokeStyle = "rgba(242, 253, 255, 0.88)";
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash([6, 5]);
+          ctx.lineDashOffset = -time * 85;
+          ctx.beginPath();
+          ctx.moveTo(drone.x, drone.y);
+          ctx.lineTo(drone.fetchX, drone.fetchY);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = "rgba(126, 247, 212, 0.9)";
+          ctx.beginPath();
+          ctx.arc(drone.fetchX, drone.fetchY, 3.6 + pulse * 1.4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        if (drone.repairing && state.player) {
+          const px = state.player.x;
+          const py = state.player.y;
+          const pulse = 0.65 + 0.35 * Math.sin(time * 7.4);
+          ctx.save();
+          ctx.lineCap = "round";
+          ctx.strokeStyle = `rgba(126, 255, 176, ${0.16 + pulse * 0.14})`;
+          ctx.lineWidth = 6.5;
+          ctx.beginPath();
+          ctx.moveTo(drone.x, drone.y);
+          ctx.lineTo(px, py);
+          ctx.stroke();
+          ctx.strokeStyle = `rgba(206, 255, 224, ${0.72 + pulse * 0.2})`;
+          ctx.lineWidth = 1.7;
+          ctx.setLineDash([7, 6]);
+          ctx.lineDashOffset = -time * 95;
+          ctx.beginPath();
+          ctx.moveTo(drone.x, drone.y);
+          ctx.lineTo(px, py);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          const bx = px - drone.x;
+          const by = py - drone.y;
+          for (let q = 0; q < 3; q++) {
+            const t = (time * 0.85 + q / 3) % 1;
+            const sx = drone.x + bx * t;
+            const sy = drone.y + by * t;
+            ctx.fillStyle = `rgba(154, 255, 195, ${0.35 + (1 - t) * 0.55})`;
+            ctx.beginPath();
+            ctx.arc(sx, sy, 2.1 + (1 - t) * 1.3, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.strokeStyle = `rgba(154, 255, 195, ${0.55 + pulse * 0.35})`;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(px, py, 17 + pulse * 2.2, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+        this.drawDroneSprite(ctx, state.drone, state.stats, time, state.droneMode);
       }
 
       this.drawHazards(ctx, state, time);
@@ -4042,13 +4138,57 @@
       }
       ctx.globalAlpha = 1;
 
-      ctx.font = "800 12px system-ui, Arial, sans-serif";
+      const markers = state.hitMarkers || [];
+      if (markers.length) {
+        const dirs = [[-1, -1], [1, 1], [1, -1], [-1, 1]];
+        for (const hm of markers) {
+          const p = Math.max(0, Math.min(1, hm.life / (hm.maxLife || 0.22)));
+          const t = 1 - p;
+          const alpha = Math.min(1, p * 1.6);
+          const baseR = hm.big ? 15 : 11;
+          const rIn = baseR * (0.55 + t * 0.55);
+          const rOut = rIn + (hm.big ? 9 : 6.5);
+          const hasShield = !!hm.shield;
+          const hasHull = !!hm.hull;
+          const both = hasShield && hasHull;
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.lineCap = "round";
+          ctx.lineWidth = hm.lethal ? 2.6 : hm.big ? 2.2 : 1.8;
+          for (let i = 0; i < 4; i++) {
+            const d = dirs[i];
+            let color = hasHull ? "#ff916b" : "#78e6ff";
+            if (both) color = i < 2 ? "#78e6ff" : "#ff916b";
+            ctx.strokeStyle = color;
+            const nx = d[0] / Math.SQRT2;
+            const ny = d[1] / Math.SQRT2;
+            ctx.beginPath();
+            ctx.moveTo(hm.x + nx * rIn, hm.y + ny * rIn);
+            ctx.lineTo(hm.x + nx * rOut, hm.y + ny * rOut);
+            ctx.stroke();
+          }
+          if (hm.lethal) {
+            const ringR = baseR + 4 + t * 8;
+            ctx.globalAlpha = alpha * 0.85;
+            ctx.strokeStyle = "#ffe08a";
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.arc(hm.x, hm.y, ringR, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
+
       ctx.textAlign = "center";
       for (const ft of state.floaters) {
         const a = Math.max(0, ft.life / ft.maxLife);
+        const size = ft.size || 12;
         ctx.globalAlpha = a;
-        ctx.fillStyle = "#040a14";
-        ctx.fillText(ft.text, ft.x + 1, ft.y + 1);
+        ctx.font = `800 ${size}px system-ui, Arial, sans-serif`;
+        ctx.strokeStyle = "rgba(4, 10, 20, 0.85)";
+        ctx.lineWidth = 3;
+        ctx.strokeText(ft.text, ft.x, ft.y);
         ctx.fillStyle = ft.color;
         ctx.fillText(ft.text, ft.x, ft.y);
       }
@@ -4123,6 +4263,41 @@
         ctx.fillStyle = hg;
         ctx.fillRect(0, 0, w, h);
         ctx.restore();
+      }
+
+      // Low hull / shield screen-edge warning vignette
+      if (state.mode === "playing" && state.player && !state.player.dead && state.stats && !state.inSafeZone) {
+        const maxHull = Math.max(1, state.stats.maxHull);
+        const maxShield = Math.max(1, state.stats.maxShield);
+        const hullRatio = state.player.hull / maxHull;
+        const shieldRatio = state.player.shield / maxShield;
+        const lowHull = hullRatio <= 0.3;
+        const lowShield = !lowHull && !!(state.inCombat || state.rift && state.rift.active) && shieldRatio <= 0.25;
+        if (lowHull || lowShield) {
+          const red = lowHull;
+          const severity = red
+            ? Math.max(0, Math.min(1, (0.3 - hullRatio) / 0.3))
+            : Math.max(0, Math.min(1, (0.25 - shieldRatio) / 0.24));
+          const speed = red ? 4.6 + severity * 3.4 : 3.4;
+          const pulse = 0.62 + 0.38 * Math.sin(time * speed);
+          const alpha = (red ? 0.14 + severity * 0.24 : 0.08 + severity * 0.16) * pulse;
+          const edge = red ? "255, 72, 96" : "92, 196, 255";
+          const vg = ctx.createRadialGradient(
+            w * 0.5,
+            h * 0.5,
+            Math.min(w, h) * (red ? 0.34 : 0.4),
+            w * 0.5,
+            h * 0.5,
+            Math.max(w, h) * 0.74
+          );
+          vg.addColorStop(0, "rgba(0, 0, 0, 0)");
+          vg.addColorStop(0.68, `rgba(${edge}, ${alpha * 0.28})`);
+          vg.addColorStop(1, `rgba(${edge}, ${alpha})`);
+          ctx.save();
+          ctx.fillStyle = vg;
+          ctx.fillRect(0, 0, w, h);
+          ctx.restore();
+        }
       }
 
       // Hyperspace warp transition flash
@@ -4332,10 +4507,11 @@
       }
 
       // Camera viewport
+      const zoom = C.WORLD.cameraZoom || 1;
       const vx = state.camX * sx;
       const vy = state.camY * sy;
-      const vw = viewW * sx;
-      const vh = viewH * sy;
+      const vw = (viewW / zoom) * sx;
+      const vh = (viewH / zoom) * sy;
       ctx.fillStyle = "rgba(190, 244, 255, 0.06)";
       ctx.fillRect(vx, vy, vw, vh);
       ctx.strokeStyle = "rgba(216, 248, 255, 0.5)";
