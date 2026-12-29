@@ -49,15 +49,6 @@
   const missionTrackObjective = $("missionTrackObjective");
   const missionTrackPct = $("missionTrackPct");
 
-  const targetCard = $("targetCard");
-  const targetDot = $("targetDot");
-  const targetName = $("targetName");
-  const targetDist = $("targetDist");
-  const targetShieldBar = $("targetShieldBar");
-  const targetHullBar = $("targetHullBar");
-  const clearTargetBtn = $("clearTargetBtn");
-
-
   const hangarBtn = $("hangarBtn");
   const profileBtn = $("profileBtn");
   const profileReadyDot = $("profileReadyDot");
@@ -296,7 +287,10 @@
   function updateKillFeed(s) {
     if (!killFeed) return;
     const feed = Array.isArray(s.killFeed) ? s.killFeed : [];
-    const sig = feed.map((e) => e.id).join(",");
+    const sig = feed.map((e) => [
+      e.id, e.kind || "", e.source || "", e.tone || "",
+      e.name || "", e.verb || "", e.text || "", e.meta || ""
+    ].join(":")).join(",");
     if (sig !== killFeedSig) {
       killFeedSig = sig;
       killFeed.innerHTML = "";
@@ -307,20 +301,27 @@
         const src = document.createElement("span");
         src.className = "kf-source";
         src.textContent = e.source;
-        const name = document.createElement("span");
-        name.className = "kf-name";
-        name.textContent = e.name;
-        const verb = document.createElement("span");
-        verb.className = "kf-verb";
-        verb.textContent = e.verb || "DOWN";
         row.appendChild(src);
-        row.appendChild(name);
-        row.appendChild(verb);
-        if (e.meta) {
-          const meta = document.createElement("span");
-          meta.className = "kf-meta";
-          meta.textContent = e.meta;
-          row.appendChild(meta);
+        if (e.text != null) {
+          const txt = document.createElement("span");
+          txt.className = "kf-text";
+          txt.textContent = e.text;
+          row.appendChild(txt);
+        } else {
+          const name = document.createElement("span");
+          name.className = "kf-name";
+          name.textContent = e.name;
+          const verb = document.createElement("span");
+          verb.className = "kf-verb";
+          verb.textContent = e.verb || "DOWN";
+          row.appendChild(name);
+          row.appendChild(verb);
+          if (e.meta) {
+            const meta = document.createElement("span");
+            meta.className = "kf-meta";
+            meta.textContent = e.meta;
+            row.appendChild(meta);
+          }
         }
         killFeed.appendChild(row);
       }
@@ -410,17 +411,6 @@
       statusPill.className = "status-pill repair";
     } else {
       statusPill.className = "status-pill hidden";
-    }
-
-    if (s.target) {
-      targetCard.classList.remove("hidden");
-      targetDot.style.background = s.target.type.color;
-      targetName.textContent = s.target.type.name.toUpperCase();
-      targetDist.textContent = `${Math.round(Math.hypot(s.target.x - s.player.x, s.target.y - s.player.y))}m`;
-      targetShieldBar.style.width = `${Math.max(0, (s.target.shield / s.target.maxShield) * 100)}%`;
-      targetHullBar.style.width = `${Math.max(0, (s.target.hull / s.target.maxHull) * 100)}%`;
-    } else {
-      targetCard.classList.add("hidden");
     }
 
     fireBtn.classList.toggle("active", s.firing && !!s.target);
@@ -1448,11 +1438,6 @@
     game.disableSaving();
     Storage.clear();
     global.location.reload();
-  });
-
-  clearTargetBtn.addEventListener("click", () => {
-    Audio.uiClick();
-    game.clearTarget();
   });
 
   // Canvas tap-to-fly & tap-to-lock

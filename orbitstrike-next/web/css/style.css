@@ -799,63 +799,6 @@ button:disabled {
   to { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45), 0 0 24px rgba(255, 207, 86, 0.55); }
 }
 
-/* Target Lock Card */
-.target-card {
-  position: fixed;
-  top: var(--safe-top);
-  left: 50%;
-  transform: translateX(-50%);
-  min-width: 176px;
-  max-width: 240px;
-  padding: 6px 8px 7px;
-  border-color: rgba(255, 86, 118, 0.55);
-  pointer-events: auto;
-}
-
-.target-head {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 10px;
-}
-
-.target-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--enemy);
-  flex-shrink: 0;
-}
-
-.target-name {
-  font-weight: 800;
-  letter-spacing: 0.7px;
-  color: #ffd0da;
-  flex: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.target-dist {
-  font-family: ui-monospace, monospace;
-  font-size: 9px;
-  color: var(--muted);
-}
-
-.icon-mini-btn {
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border: 1px solid rgba(255, 118, 146, 0.45);
-  border-radius: 4px;
-  background: rgba(48, 14, 24, 0.8);
-  color: #ffb2c2;
-  font-size: 10px;
-  line-height: 1;
-  cursor: pointer;
-}
-
 /* Top-Right Minimap & Buttons */
 .hud-top-right {
   position: fixed;
@@ -902,6 +845,8 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 5px;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 2px 7px;
   border-radius: 4px;
   border: 1px solid rgba(64, 168, 212, 0.32);
@@ -912,15 +857,27 @@ button:disabled {
   font-weight: 800;
   letter-spacing: 0.5px;
   white-space: nowrap;
+  overflow: hidden;
   animation: killFeedIn 0.16s ease-out;
 }
 
 .kill-feed-item .kf-source {
+  flex-shrink: 0;
   padding: 0 3px;
   border: 1px solid currentColor;
   border-radius: 2px;
   font-size: 7px;
   letter-spacing: 0.7px;
+}
+
+.kill-feed-item .kf-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.25px;
+  color: var(--text);
 }
 
 .kill-feed-item .kf-meta {
@@ -943,6 +900,25 @@ button:disabled {
 .kill-feed-item.boss { border-right-color: #ffcf56; }
 .kill-feed-item.boss .kf-source { color: #ffd978; }
 .kill-feed-item.boss .kf-name { color: #ffe7a6; }
+.kill-feed-item.cargo { border-right-color: #ffd166; }
+.kill-feed-item.cargo .kf-source,
+.kill-feed-item.cargo .kf-text { color: #ffe38f; }
+.kill-feed-item.ore-gold { border-right-color: #ffcb47; }
+.kill-feed-item.ore-gold .kf-source { color: #ffcb47; }
+.kill-feed-item.ore-cyan { border-right-color: #4be8ff; }
+.kill-feed-item.ore-cyan .kf-source { color: #4be8ff; }
+.kill-feed-item.ore-nova { border-right-color: #c494ff; }
+.kill-feed-item.ore-nova .kf-source { color: #c494ff; }
+.kill-feed-item.ore-solarite { border-right-color: #ff8c42; }
+.kill-feed-item.ore-solarite .kf-source { color: #ff8c42; }
+.kill-feed-item.module-common { border-right-color: #9fb6c9; }
+.kill-feed-item.module-common .kf-source { color: #9fb6c9; }
+.kill-feed-item.module-rare { border-right-color: #4ea8ff; }
+.kill-feed-item.module-rare .kf-source { color: #4ea8ff; }
+.kill-feed-item.module-epic { border-right-color: #c77dff; }
+.kill-feed-item.module-epic .kf-source { color: #c77dff; }
+.kill-feed-item.module-legendary { border-right-color: #ffc247; }
+.kill-feed-item.module-legendary .kf-source { color: #ffc247; }
 
 @keyframes killFeedIn {
   from { opacity: 0; transform: translateX(8px); }

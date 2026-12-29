@@ -1031,18 +1031,20 @@
       if (s.modules.length >= 60) {
         const scrap = rar.scrap;
         this.addRewards(scrap, 0);
-        this.toast(`MODULE BAY FULL · SCRAPPED FOR +${scrap.toLocaleString("en-US")} CR`, "gold");
+        this.pushFeedEntry("MODULE", `BAY FULL · SCRAPPED +${scrap.toLocaleString("en-US")} CR`, {
+          kind: "module",
+          tone: "cargo"
+        });
         return false;
       }
       s.modules.push(item);
       Audio.pickupCargo();
       this.haptic(22);
       this.emitParticles(drop.x, drop.y, 12, rar.color, 30, 150, 0.5, 2.8);
-      this.emitFloater(drop.x, drop.y, `${rar.name.toUpperCase()} ${def.name.toUpperCase()}`, rar.color);
-      this.toast(
-        `MODULE RECOVERED · ${rar.name.toUpperCase()} ${def.name.toUpperCase()}`,
-        item.rarity === "legendary" ? "gold" : "cyan"
-      );
+      this.pushFeedEntry("MODULE", `${rar.name.toUpperCase()} ${def.name.toUpperCase()}`, {
+        kind: "module",
+        tone: `module-${item.rarity}`
+      });
       this.saveNow();
       this.notifyHud();
       return true;
@@ -1057,15 +1059,21 @@
       if (ore.type.shieldRestore > 0) {
         p.shield = Math.min(s.stats.maxShield, p.shield + s.stats.maxShield * ore.type.shieldRestore);
         Audio.pickupEnergy();
-        this.emitFloater(ore.x, ore.y, `+SHD +${ore.type.credits} CR`, ore.type.color);
       } else {
         Audio.pickupOre();
-        this.emitFloater(ore.x, ore.y, `+${ore.type.credits} CR`, ore.type.color);
       }
       this.haptic(12);
       Achievements.recordOre(this.state.career, ore.type.id);
       this.trackMissionEvent({ type: "ore", ore: ore.type.id });
       this.addRewards(ore.type.credits, ore.type.xp);
+      this.pushFeedEntry(ore.type.label || ore.type.id.toUpperCase(), "", {
+        kind: "ore",
+        tone: `ore-${ore.type.id}`,
+        mergeKey: `ore:${ore.type.id}`,
+        credits: ore.type.credits,
+        xp: ore.type.xp,
+        suffix: ore.type.shieldRestore > 0 ? " · +SHD" : ""
+      });
       this.refreshAchievements();
       const sector = this.getCurrentSector();
       const epoch = this.sectorEpoch;
@@ -1093,8 +1101,10 @@
       Achievements.recordCargo(this.state.career);
       this.trackMissionEvent({ type: "cargo" });
       this.addRewards(box.credits, box.xp);
-      this.emitFloater(box.x, box.y, `+${box.credits} CR${ammoNote}`, "#ffe285");
-      this.toast(`CARGO +${box.credits} CR · +${box.xp} XP${ammoNote}`, "gold");
+      this.pushFeedEntry("CARGO", `+${box.credits} CR · +${box.xp} XP${ammoNote}`, {
+        kind: "cargo",
+        tone: "cargo"
+      });
       this.refreshAchievements();
       return true;
     }
@@ -1563,6 +1573,7 @@
       this.state.killFeedSeq = (this.state.killFeedSeq || 0) + 1;
       this.state.killFeed.push({
         id: this.state.killFeedSeq,
+        kind: "kill",
         name: String(name || "TARGET").toUpperCase(),
         source: labels[src],
         verb: o.verb || (o.boss ? "SHATTERED" : "DOWN"),
@@ -1571,7 +1582,54 @@
         life: 4.5,
         maxLife: 4.5
       });
-      while (this.state.killFeed.length > 3) this.state.killFeed.shift();
+      while (this.state.killFeed.length > 4) this.state.killFeed.shift();
+    }
+
+    formatFeedRewardText(entry) {
+      const count = entry.count > 1 ? `x${entry.count} · ` : "";
+      return `${count}+${entry.credits} CR · +${entry.xp} XP${entry.suffix || ""}`;
+    }
+
+    pushFeedEntry(source, text, opts) {
+      const o = opts || {};
+      if (!Array.isArray(this.state.killFeed)) this.state.killFeed = [];
+      const life = o.life || 4.5;
+      const now = this.state.time || 0;
+      if (o.mergeKey) {
+        const last = this.state.killFeed[this.state.killFeed.length - 1];
+        if (last && last.mergeKey === o.mergeKey && now - (last.at || 0) <= 1.25) {
+          last.count = (last.count || 1) + 1;
+          last.credits = (last.credits || 0) + (o.credits || 0);
+          last.xp = (last.xp || 0) + (o.xp || 0);
+          last.at = now;
+          last.life = life;
+          last.maxLife = life;
+          last.text = this.formatFeedRewardText(last);
+          return last;
+        }
+      }
+      this.state.killFeedSeq = (this.state.killFeedSeq || 0) + 1;
+      const entry = {
+        id: this.state.killFeedSeq,
+        kind: o.kind || "reward",
+        source: String(source || "INFO").toUpperCase(),
+        text: String(text || ""),
+        tone: o.tone || "cargo",
+        life,
+        maxLife: life
+      };
+      if (o.mergeKey) {
+        entry.mergeKey = o.mergeKey;
+        entry.count = 1;
+        entry.credits = o.credits || 0;
+        entry.xp = o.xp || 0;
+        entry.suffix = o.suffix || "";
+        entry.at = now;
+        entry.text = this.formatFeedRewardText(entry);
+      }
+      this.state.killFeed.push(entry);
+      while (this.state.killFeed.length > 4) this.state.killFeed.shift();
+      return entry;
     }
 
     addRewards(credits, xp) {
@@ -2507,12 +2565,6 @@
           boss: isBoss,
           rift: !isBoss
         });
-        this.toast(
-          isBoss
-            ? `RIFT WARDEN SHATTERED · +${baseScore} SCORE`
-            : `${e.type.name.toUpperCase()} DOWN · +${baseScore} SCORE`,
-          isBoss ? "gold" : "cyan"
-        );
         if (beatBest && r.prevBestScore > 0) this.toast("NEW RIFT HIGH SCORE", "gold");
         this.refreshAchievements();
         if (this.state.enemies.length === 0 && r.phase === "combat") this.completeRiftWave();
@@ -2530,7 +2582,6 @@
         meta: `+${cr} CR · +${xp} XP`,
         boss: isBoss
       });
-      this.toast(isBoss ? `${e.type.name.toUpperCase()} SHATTERED · +${cr} CR · +${xp} XP` : `${e.type.name.toUpperCase()} +${cr} CR · +${xp} XP`, "gold");
       this.trackMissionEvent({ type: "kill", enemy: e.type.id, sector: this.state.sectorId });
       this.refreshAchievements();
 
