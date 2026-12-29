@@ -7,3 +7,6 @@ dist/
 .gradle/
 local.properties
 /orbitstrike-android/
+
+# Play Store experimental build
+/orbitstrike-next/play-build/
