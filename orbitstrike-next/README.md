@@ -4,7 +4,9 @@ A landscape DarkOrbit-inspired space combat game built as an offline Android Web
 
 ## Features
 
-- **Boss Bar Removed (`v2.8.4`)**: The top-center sector boss health/phase bar was removed from the HUD; boss combat, phases, telegraphs, target card and rewards are otherwise unchanged.
+- **Unified Left Activity Feed (`v2.8.6`)**: NPC kills, Rift kills, cargo boxes, ore pickups and module pickups now appear in the fixed top-left feed under the mission tracker instead of bottom-center reward toasts or world-space pickup text. Rows are colour-coded by source/ore/rarity, rapid same-ore pickups merge into a single `xN` row, the feed keeps the latest 4 entries and fades them out after 4.5 s. System notifications (hazards, achievements, ammo, contracts, Rift waves) stay in the bottom toast stack; combat damage numbers and hitmarkers are unchanged.
+- **Target Card Removed (`v2.8.5`)**: The top-center locked-target card that showed the NPC name, distance, shield/hull bars and clear-target button was removed from the HUD. Targeting, lock cycling, damage, enemy shields/hull and rewards are unchanged; save schema remains `v8`.
+- **Boss Bar Removed (`v2.8.4`)**: The top-center sector boss health/phase bar was removed from the HUD; boss combat, phases, telegraphs and rewards are otherwise unchanged.
 - **Aim Cone Opening Delay (`v2.8.3`)**: Tapping `LOCK` still locks or cycles the nearest hostile immediately, but the targeting cone no longer flashes for a split second. The cone opens only after holding `LOCK` for `200 ms` without moving, or immediately when dragging past the `14 px` threshold; once open it then fades in over `120 ms`. Releasing, cancelling, pausing or opening any modal clears the pending hold timer. Range, angle, candidate selection and lock behavior are unchanged.
 - **Settings Menu (`v2.8.2`)**: All player options now live in one dedicated **Settings** screen, reachable from both the title screen and the pause menu. Audio (sound effects), controls (joystick size `SMALL / MEDIUM / LARGE`, left-handed layout) and feedback (haptics) are grouped there, and every option saves automatically. Future settings should be added to this shared screen instead of scattering toggles across the HUD or pause menu. The old standalone SFX/title audio buttons and inline pause-menu toggles were removed. Save schema remains `v8`; the `settings` object is unchanged and backward compatible.
 - **Right-Side Round Ammo Arc (`v2.8.1`)**: The laser ammo selector is now a set of six FIRE-sized round buttons arranged in an arc around the bottom-right action cluster (`LOCK`, `FIRE`, `BOOST`, `RKT`) instead of the old bottom-center strip. Active ammo glows, depleted ammo dims, and the `x6` RSB cooldown countdown still ticks inside its button. The transient kill feed moved below the top-left mission tracker so it stays clear of the arc, and the left-handed layout mirrors the arc with the action cluster. Pure HUD/layout change; gameplay and save schema `v8` are unchanged.
@@ -55,7 +57,7 @@ A landscape DarkOrbit-inspired space combat game built as an offline Android Web
 - `web/` — Offline HTML5 Canvas game (`index.html`, `css/style.css`, `js/{config,missions,achievements,storage,audio,renderer,game,main}.js`).
 - `scripts/generate_icons.py` — Pure-Python launcher icon generator.
 - `scripts/zipalign.py` — Pure-Python 4-byte APK aligner.
-- `build.sh` — Builds, aligns, signs, and verifies `dist/OrbitStrike-v2.8.4.apk`.
+- `build.sh` — Builds, aligns, signs, and verifies `dist/OrbitStrike-v2.8.6.apk`.
 
 ## Building
 
