@@ -6,7 +6,7 @@
   // Developer feature switches. Flip a flag here and rebuild to cleanly
   // enable or hide a non-release feature everywhere (UI, saves, loadouts).
   const FEATURES = Object.freeze({
-    debugShip: true
+    debugShip: false
   });
 
   const PILOT_NAME_MAX_LENGTH = 16;
