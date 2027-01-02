@@ -16,6 +16,7 @@
   const minimapCanvas = $("minimapCanvas");
   const titleOverlay = $("titleOverlay");
   const titleSaveChip = $("titleSaveChip");
+  const pilotNameInput = $("pilotNameInput");
   const launchBtn = $("launchBtn");
   const titleSettingsBtn = $("titleSettingsBtn");
   const hud = $("hud");
@@ -29,6 +30,7 @@
   const shieldText = $("shieldText");
   const shieldBar = $("shieldBar");
   const creditsText = $("creditsText");
+  const aetheriumText = $("aetheriumText");
   const levelText = $("levelText");
   const rankText = $("rankText");
   const coordsText = $("coordsText");
@@ -65,6 +67,7 @@
   const fireBtn = $("fireBtn");
   const boostBtn = $("boostBtn");
   const rocketBtn = $("rocketBtn");
+  const rocketBtnLabel = rocketBtn ? rocketBtn.querySelector(".action-label") : null;
   const boostCdArc = $("boostCdArc");
   const rocketCdArc = $("rocketCdArc");
 
@@ -90,12 +93,15 @@
   const tabUpgrades = $("tabUpgrades");
   const tabAmmo = $("tabAmmo");
   const tabModules = $("tabModules");
+  const tabShop = $("tabShop");
   const hangarCredits = $("hangarCredits");
+  const hangarAetherium = $("hangarAetherium");
   const hangarMessage = $("hangarMessage");
   const hangarShipsView = $("hangarShipsView");
   const hangarUpgradesView = $("hangarUpgradesView");
   const hangarAmmoView = $("hangarAmmoView");
   const hangarModulesView = $("hangarModulesView");
+  const hangarShopView = $("hangarShopView");
   const ammoStrip = $("ammoStrip");
 
   const missionsModal = $("missionsModal");
@@ -135,6 +141,11 @@
   const settingsBody = $("settingsBody");
   const settingsCloseBtn = $("settingsCloseBtn");
   const settingsAudioBtn = $("settingsAudioBtn");
+  const settingsVolumeRow = $("settingsVolumeRow");
+  const settingsVolDownBtn = $("settingsVolDownBtn");
+  const settingsVolUpBtn = $("settingsVolUpBtn");
+  const settingsVolumeSlider = $("settingsVolumeSlider");
+  const settingsVolumeValue = $("settingsVolumeValue");
   const settingsHapticsBtn = $("settingsHapticsBtn");
   const settingsLeftHandedBtn = $("settingsLeftHandedBtn");
   const settingsJoystickBtns = Array.from(settingsModal.querySelectorAll("[data-joystick-size]"));
@@ -155,6 +166,16 @@
   let lastTrackerSig = "";
   let lastProfileSig = "";
   let killFeedSig = "";
+  let bulkScrapConfirm = null;
+  let bulkScrapTimer = null;
+
+  function resetBulkScrapConfirm() {
+    if (bulkScrapTimer) {
+      clearTimeout(bulkScrapTimer);
+      bulkScrapTimer = null;
+    }
+    bulkScrapConfirm = null;
+  }
 
   missionsTabs.innerHTML = C.MISSION_TRACK_ORDER.map((id) => {
     const track = C.MISSION_TRACKS[id];
@@ -197,8 +218,16 @@
     btn.classList.toggle("on", enabled);
   }
 
-  function updateAudioLabels(enabled) {
+  function updateAudioLabels(enabled, volume) {
     setToggleButton(settingsAudioBtn, enabled);
+    if (settingsVolumeSlider && settingsVolumeValue) {
+      const vol = Number.isFinite(Number(volume))
+        ? Math.max(0, Math.min(100, Math.round(Number(volume))))
+        : game.state.settings.audioVolume;
+      settingsVolumeSlider.value = String(vol);
+      settingsVolumeValue.textContent = `${vol}%`;
+      if (settingsVolumeRow) settingsVolumeRow.classList.toggle("muted", !enabled || vol <= 0);
+    }
   }
 
   function updateHapticsLabel(enabled) {
@@ -391,6 +420,7 @@
     }
     updateKillFeed(s);
     creditsText.textContent = formatNum(s.credits);
+    if (aetheriumText) aetheriumText.textContent = formatNum(s.aetherium || 0);
     levelText.textContent = `LVL ${lvl.level}`;
     rankText.textContent = lvl.rank;
     xpBar.style.width = `${Math.round(lvl.ratio * 100)}%`;
@@ -417,8 +447,16 @@
     boostBtn.classList.toggle("cooldown", s.boostCooldown > 0);
     boostBtn.classList.toggle("active-boost", s.boostTimer > 0);
     rocketBtn.classList.toggle("cooldown", s.rocketCooldown > 0);
+    rocketBtn.classList.toggle("auto-armed", !!s.stats.autoRocketActive);
+    const salvoCount = Math.max(1, Math.floor(s.stats.rocketCount || 1));
+    if (rocketBtnLabel) rocketBtnLabel.textContent = salvoCount > 1 ? `RKT ×${salvoCount}` : "RKT";
+    const autoSuffix = s.stats.autoRocketActive ? " (auto-fire enabled)" : "";
+    rocketBtn.setAttribute(
+      "aria-label",
+      (salvoCount > 1 ? `Fire ${salvoCount}-rocket salvo` : "Fire plasma rocket") + autoSuffix
+    );
     setCdRing(boostCdArc, s.boostCooldown, s.stats.boostCooldown);
-    setCdRing(rocketCdArc, s.rocketCooldown, C.WORLD.rocketCooldown);
+    setCdRing(rocketCdArc, s.rocketCooldown, s.stats.rocketCooldown || C.WORLD.rocketCooldown);
 
     if (s.activeGate && !s.player.dead) {
       jumpGateBtn.textContent = `JUMP -> ${s.activeGate.targetSector}`;
@@ -473,7 +511,7 @@
       recoveryOverlay.classList.add("hidden");
     }
 
-    updateAudioLabels(s.settings.audio);
+    updateAudioLabels(s.settings.audio, s.settings.audioVolume);
     updateHapticsLabel(s.settings.haptics);
     applyControlSettings(s.settings);
 
@@ -485,6 +523,8 @@
         hazardBannerText.textContent = hz.phase === "warn" ? hz.banner : `${hz.banner} · ACTIVE`;
         hazardBanner.classList.toggle("ion", hz.type === "ion");
         hazardBanner.classList.toggle("shard", hz.type === "shard");
+        hazardBanner.classList.toggle("flare", hz.type === "flare");
+        hazardBanner.classList.toggle("void", hz.type === "void");
       }
     }
 
@@ -513,10 +553,30 @@
     updateProfileIndicators(s);
   }
 
+  // Pilot name field on the title screen
+  function syncPilotNameInput() {
+    if (!pilotNameInput) return;
+    const next = game.setPilotName(pilotNameInput.value);
+    if (pilotNameInput.value !== next) pilotNameInput.value = next;
+  }
+
+  if (pilotNameInput) {
+    pilotNameInput.value = game.state.pilotName || C.DEFAULT_PILOT_NAME;
+    pilotNameInput.addEventListener("change", syncPilotNameInput);
+    pilotNameInput.addEventListener("blur", syncPilotNameInput);
+    pilotNameInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        syncPilotNameInput();
+        pilotNameInput.blur();
+      }
+    });
+  }
+
   // Title save summary
   if (game.hasExistingSave) {
     const info = C.getLevelInfo(game.state.xp);
-    titleSaveChip.textContent = `${game.state.sectorId} · LVL ${info.level} · ${game.state.stats.ship.name.toUpperCase()} · ${formatNum(game.state.credits)} CR`;
+    titleSaveChip.textContent = `${game.state.pilotName} · ${game.state.sectorId} · LVL ${info.level} · ${game.state.stats.ship.name.toUpperCase()} · ${formatNum(game.state.credits)} CR`;
     titleSaveChip.classList.remove("hidden");
     launchBtn.textContent = "CONTINUE";
   }
@@ -525,6 +585,7 @@
   applyControlSettings(game.state.settings);
 
   launchBtn.addEventListener("click", () => {
+    syncPilotNameInput();
     titleOverlay.classList.add("hidden");
     hud.classList.remove("hidden");
     hud.setAttribute("aria-hidden", "false");
@@ -533,10 +594,30 @@
 
   titleSettingsBtn.addEventListener("click", () => openSettings("title"));
 
+  function equipmentEffectHtml(def) {
+    if (!def) return "";
+    if (def.slot === "weapon") {
+      const cycle =
+        def.stats.intervalMult < 1
+          ? `fire cycle ×${def.stats.intervalMult.toFixed(2)} (faster)`
+          : def.stats.intervalMult > 1
+            ? `fire cycle ×${def.stats.intervalMult.toFixed(2)} (heavier)`
+            : "standard fire cycle";
+      return `<strong>+${def.stats.damageBonus} LASER DMG</strong> · ${cycle}`;
+    }
+    if (def.slot === "shield") {
+      return `<strong>+${def.stats.flatShield} SHIELD</strong> · recharge ×${def.stats.regenMult.toFixed(2)}`;
+    }
+    const totalPct = Math.round(def.stats.salvo * def.stats.damageMult * 100);
+    return `<strong>${def.stats.salvo}× ROCKET SALVO</strong> · ${Math.round(def.stats.damageMult * 100)}% DMG each (${totalPct}% total) · ${def.stats.cooldown.toFixed(1)}s CD`;
+  }
+
   // Hangar rendering
   function renderHangar() {
     const s = game.state;
+    if (hangarTab !== "modules") resetBulkScrapConfirm();
     hangarCredits.textContent = formatNum(s.credits);
+    if (hangarAetherium) hangarAetherium.textContent = formatNum(s.aetherium || 0);
 
     tabShips.classList.toggle("active", hangarTab === "ships");
     tabShips.setAttribute("aria-selected", String(hangarTab === "ships"));
@@ -546,28 +627,42 @@
     tabAmmo.setAttribute("aria-selected", String(hangarTab === "ammo"));
     tabModules.classList.toggle("active", hangarTab === "modules");
     tabModules.setAttribute("aria-selected", String(hangarTab === "modules"));
+    tabShop.classList.toggle("active", hangarTab === "shop");
+    tabShop.setAttribute("aria-selected", String(hangarTab === "shop"));
 
     hangarShipsView.classList.toggle("hidden", hangarTab !== "ships");
     hangarUpgradesView.classList.toggle("hidden", hangarTab !== "upgrades");
     hangarAmmoView.classList.toggle("hidden", hangarTab !== "ammo");
     hangarModulesView.classList.toggle("hidden", hangarTab !== "modules");
+    hangarShopView.classList.toggle("hidden", hangarTab !== "shop");
 
     if (hangarTab === "ships") {
-      hangarShipsView.innerHTML = C.SHIP_ORDER.map((id) => {
+      hangarShipsView.innerHTML = C.ALL_SHIP_ORDER.map((id) => {
         const ship = C.SHIPS[id];
         const owned = s.ownedShipIds.includes(id);
         const active = s.activeShipId === id;
+        const isDebug = ship.debug === true;
+        const useAetherium = ship.currency === "aetherium";
+        const priceBalance = useAetherium ? s.aetherium || 0 : s.credits;
         const previewStats = C.computeShipStats(
           id,
           s.upgrades,
-          C.resolveLoadout(s.moduleLoadouts, id, s.modules)
+          C.resolveLoadout(s.moduleLoadouts, id, s.modules),
+          C.resolveEquipmentLoadout(s.equipmentLoadouts, id, s.equipment)
         );
         const badgeCls = active ? "badge active" : owned ? "badge owned" : "badge";
         const badgeLabel = active ? "ACTIVE" : owned ? "OWNED" : ship.role;
-        const btnLabel = active ? "ACTIVE" : owned ? "EQUIP" : "BUY SHIP";
-        const disabled = active || (!owned && s.credits < ship.price);
+        const btnLabel = active ? "ACTIVE" : owned ? "EQUIP" : isDebug ? "ACTIVATE" : "BUY SHIP";
+        const disabled = active || (!owned && priceBalance < ship.price);
+        const priceHtml = owned
+          ? "IN FLEET"
+          : isDebug
+            ? `<strong>DEBUG · FREE</strong>`
+            : useAetherium
+              ? `<span class="ship-price-ae"><i class="dot-aether"></i><strong>${formatNum(ship.price)}</strong> AE</span>`
+              : `<strong>${formatNum(ship.price)} CR</strong>`;
         return `
-          <article class="ship-card${active ? " active" : ""}">
+          <article class="ship-card${active ? " active" : ""}${useAetherium ? " aetherium-ship-card" : ""}${isDebug ? " debug-ship-card" : ""}">
             <div class="ship-card-head">
               <h3>${ship.name.toUpperCase()}</h3>
               <span class="${badgeCls}">${badgeLabel}</span>
@@ -585,8 +680,8 @@
                   <div class="mini-stat"><span>LASER/RKT</span><strong>${previewStats.laserDamage}/${previewStats.rocketDamage}</strong></div>
                 </div>
                 <div class="ship-card-footer">
-                  <div class="ship-price">${owned ? "IN FLEET" : `<strong>${formatNum(ship.price)} CR</strong>`}</div>
-                  <button class="${active ? "btn-ghost" : "btn-primary"} ship-action-btn" type="button" data-ship-action="${owned ? "equip" : "buy"}" data-ship-id="${id}"${disabled ? " disabled" : ""}>${btnLabel}</button>
+                  <div class="ship-price${useAetherium ? " ae" : ""}">${priceHtml}</div>
+                  <button class="${active ? "btn-ghost" : "btn-primary"} ship-action-btn${useAetherium ? " aetherium-buy-btn" : ""}" type="button" data-ship-action="${owned ? "equip" : "buy"}" data-ship-id="${id}"${disabled ? " disabled" : ""}>${btnLabel}</button>
                 </div>
               </div>
             </div>
@@ -600,7 +695,14 @@
         ctx.clearRect(0, 0, cv.width, cv.height);
         ctx.save();
         ctx.translate(cv.width / 2, cv.height / 2 + 2);
-        const previewScale = id === "titan" ? 0.84 : id === "vanguard" ? 0.92 : id === "phantom" ? 0.9 : 0.96;
+        const previewScale =
+          id === "debug" ? 0.8 :
+          id === "typhon" ? 0.92 :
+          id === "titan" ? 0.84 :
+          id === "corvus" ? 0.88 :
+          id === "vanguard" ? 0.92 :
+          id === "phantom" ? 0.9 :
+          0.96;
         Renderer.drawShipSprite(ctx, id, { scale: previewScale, thrust: 0.55, boost: false, time: 0.4, flash: 0 });
         ctx.restore();
       });
@@ -608,20 +710,30 @@
       hangarUpgradesView.innerHTML = C.UPGRADE_ORDER.map((id) => {
         const u = C.UPGRADES[id];
         const lvl = s.upgrades[id] || 0;
-        const cost = C.getUpgradeCost(id, lvl);
-        const maxed = cost === null;
+        const costInfo = C.getUpgradeCostInfo(id, lvl);
+        const maxed = costInfo === null;
+        const isAe = !!costInfo && costInfo.currency === "aetherium";
+        const balance = isAe ? s.aetherium || 0 : s.credits;
         const bonusPct = Math.round(lvl * u.bonusPerLevel * 100);
         const reqDef = u.requiresUpgrade ? C.UPGRADES[u.requiresUpgrade] : null;
         const locked = !!reqDef && (s.upgrades[u.requiresUpgrade] || 0) < 1;
+        const aeCosts = Array.isArray(u.aeCosts) ? u.aeCosts : [];
+        const creditLevels = u.maxLevel - aeCosts.length;
         const effectText =
           id === "salvage"
             ? `Current radius: <strong>${lvl > 0 ? s.stats.salvageRange : 0} px</strong> (${u.short})`
             : id === "repair"
               ? `Current repair: <strong>+${lvl > 0 ? s.stats.repairRate : 0} HULL/s</strong> (${u.short})`
-              : `Current bonus: <strong>+${bonusPct}%</strong> (${u.short})`;
+              : id === "firecontrol"
+                ? `Auto-salvo: <strong>${lvl > 0 ? `${s.stats.autoRocketDelay.toFixed(2)}s delay · -${Math.round((1 - s.stats.autoRocketCooldownMult) * 100)}% CD` : "LOCKED"}</strong> (${u.short})`
+                : id === "reactive"
+                  ? `Current mitigation: <strong>-${Math.round((s.stats.damageReduction || 0) * 100)}% DMG taken</strong> (${u.short})`
+                  : id === "ordnance"
+                    ? `Current rockets: <strong>+${Math.round(((s.stats.ordnanceDamageMult || 1) - 1) * 100)}% DMG · -${Math.round((1 - (s.stats.ordnanceCooldownMult || 1)) * 100)}% CD</strong> (${u.short})`
+                    : `Current bonus: <strong>+${bonusPct}%</strong> (${u.short})`;
         let pips = "";
         for (let i = 0; i < u.maxLevel; i++) {
-          pips += `<span class="pip${i < lvl ? " filled" : ""}"></span>`;
+          pips += `<span class="pip${i < lvl ? " filled" : ""}${i >= creditLevels ? " ae" : ""}"></span>`;
         }
         return `
           <article class="upgrade-card">
@@ -632,8 +744,8 @@
             <div class="upgrade-effect">${u.description}<br>${effectText}</div>
             <div class="pips">${pips}</div>
             <div class="upgrade-foot">
-              <div class="ship-price">${locked ? `LOCKED · REQUIRES ${reqDef.name.toUpperCase()} LVL 1` : maxed ? "MAXED OUT" : `COST <strong>${formatNum(cost)} CR</strong>`}</div>
-              <button class="btn-primary" type="button" data-upgrade-id="${id}"${locked || maxed || s.credits < cost ? " disabled" : ""}>${locked ? "LOCKED" : maxed ? "MAX" : "UPGRADE"}</button>
+              <div class="ship-price${isAe ? " ae" : ""}">${locked ? `LOCKED · REQUIRES ${reqDef.name.toUpperCase()} LVL 1` : maxed ? "MAXED OUT" : `COST <strong>${formatNum(costInfo.amount)} ${costInfo.code}</strong>`}</div>
+              <button class="btn-primary${isAe ? " aetherium-buy-btn" : ""}" type="button" data-upgrade-id="${id}"${locked || maxed || balance < costInfo.amount ? " disabled" : ""}>${locked ? "LOCKED" : maxed ? "MAX" : "UPGRADE"}</button>
             </div>
           </article>
         `;
@@ -644,6 +756,30 @@
       const loadout = s.moduleLoadouts[shipId] || [];
       const inventory = Array.isArray(s.modules) ? s.modules : [];
       const equippedCount = loadout.filter((uid) => uid != null).length;
+      const equippedUids = new Set();
+      for (const sid of C.ALL_SHIP_ORDER) {
+        const row = s.moduleLoadouts[sid];
+        if (Array.isArray(row)) {
+          for (const uid of row) {
+            if (uid != null) equippedUids.add(uid);
+          }
+        }
+      }
+      const sellableByRarity = {};
+      for (const item of inventory) {
+        if (!item || equippedUids.has(item.uid) || item.locked === true) continue;
+        sellableByRarity[item.rarity] = (sellableByRarity[item.rarity] || 0) + 1;
+      }
+      const bulkButtons = C.MODULE_RARITY_ORDER
+        .filter((rid) => sellableByRarity[rid] > 0)
+        .map((rid) => {
+          const rar = C.MODULE_RARITIES[rid];
+          const count = sellableByRarity[rid];
+          const total = count * rar.scrap;
+          const confirming = bulkScrapConfirm === rid;
+          return `<button class="btn-ghost module-bulk-btn${confirming ? " confirming" : ""}" type="button" data-module-bulk="${rid}" style="--rarity:${rar.color}">${confirming ? `CONFIRM ${rar.name.toUpperCase()} ×${count} · +${formatNum(total)} CR` : `SELL ${rar.name.toUpperCase()} ×${count} · +${formatNum(total)} CR`}</button>`;
+        })
+        .join("");
       const slotCards = loadout
         .map((uid, idx) => {
           const item = uid != null ? inventory.find((m) => m.uid === uid) : null;
@@ -652,7 +788,7 @@
             const def = C.MODULES[item.id];
             const pct = Math.round(C.getModuleBonus(item.id, item.rarity) * 100);
             return `
-              <article class="module-slot-card occupied" style="--rarity:${rar.color}">
+              <article class="module-slot-card occupied rarity-${item.rarity}" style="--rarity:${rar.color}">
                 <div class="module-slot-head">
                   <span class="module-slot-label">SLOT ${idx + 1}</span>
                   <span class="badge module-rarity" style="border-color:${rar.color};color:${rar.color}">${rar.name.toUpperCase()}</span>
@@ -689,7 +825,8 @@
               const rar = C.MODULE_RARITIES[item.rarity] || C.MODULE_RARITIES.common;
               const def = C.MODULES[item.id];
               const pct = Math.round(C.getModuleBonus(item.id, item.rarity) * 100);
-              const equippedShip = C.SHIP_ORDER.find(
+              const locked = item.locked === true;
+              const equippedShip = C.ALL_SHIP_ORDER.find(
                 (sid) => Array.isArray(s.moduleLoadouts[sid]) && s.moduleLoadouts[sid].includes(item.uid)
               );
               const slotButtons = loadout
@@ -700,17 +837,20 @@
                   return `<button class="${isHere ? "btn-ghost" : "btn-primary"} module-equip-btn" type="button" data-module-equip="${item.uid}" data-module-slot="${idx}"${isHere ? " disabled" : ""}>${label}</button>`;
                 })
                 .join("");
+              const lockBtn = `<button class="btn-ghost module-lock-btn${locked ? " locked" : ""}" type="button" data-module-lock="${item.uid}" aria-pressed="${locked ? "true" : "false"}">${locked ? "UNLOCK" : "LOCK"}</button>`;
               const scrapBtn = equippedShip
                 ? ""
-                : `<button class="btn-ghost module-scrap-btn" type="button" data-module-scrap="${item.uid}">SCRAP +${formatNum(rar.scrap)} CR</button>`;
+                : locked
+                  ? `<button class="btn-ghost module-scrap-btn" type="button" disabled>SCRAP LOCKED</button>`
+                  : `<button class="btn-ghost module-scrap-btn" type="button" data-module-scrap="${item.uid}">SCRAP +${formatNum(rar.scrap)} CR</button>`;
               return `
-                <article class="upgrade-card module-card" style="--rarity:${rar.color}">
+                <article class="upgrade-card module-card rarity-${item.rarity}${locked ? " locked" : ""}" style="--rarity:${rar.color}">
                   <div class="upgrade-head">
                     <h3>${def.name.toUpperCase()}</h3>
                     <span class="badge module-rarity" style="border-color:${rar.color};color:${rar.color}">${rar.name.toUpperCase()}</span>
                   </div>
-                  <div class="upgrade-effect">${def.description}<br>Bonus: <strong>+${pct}%</strong> ${def.short}${equippedShip ? `<br>Installed on ${C.SHIPS[equippedShip].name.toUpperCase()}` : ""}</div>
-                  <div class="module-card-actions">${slotButtons}${scrapBtn}</div>
+                  <div class="upgrade-effect">${def.description}<br>Bonus: <strong>+${pct}%</strong> ${def.short}${equippedShip ? `<br>Installed on ${C.SHIPS[equippedShip].name.toUpperCase()}` : ""}${locked ? `<br>LOCKED · protected from scrapping` : ""}</div>
+                  <div class="module-card-actions">${slotButtons}${lockBtn}${scrapBtn}</div>
                 </article>
               `;
             })
@@ -718,7 +858,7 @@
         : `
           <div class="module-empty">
             NO MODULES RECOVERED YET
-            <span>Destroy hostiles to salvage rarity-coded ship modules. The Shard Warden always drops an Epic or better module.</span>
+            <span>Destroy hostiles to salvage rarity-coded ship modules. The Shard Warden, Forge Sovereign and Void Reaper always drop an Epic or better module; Mythical cores surface only in A-4, A-5 and A-6.</span>
           </div>
         `;
 
@@ -730,7 +870,157 @@
         <div class="module-slots-grid">${slotCards}</div>
         <div class="module-section-head">
           <span>MODULE INVENTORY</span>
-          <span>COMMON · RARE · EPIC · LEGENDARY</span>
+          <span>COMMON · RARE · EPIC · LEGENDARY · MYTHICAL</span>
+        </div>
+        ${bulkButtons ? `<div class="module-bulk-row">${bulkButtons}</div>` : ""}
+        <div class="upgrades-grid">${inventoryRows}</div>
+      `;
+    } else if (hangarTab === "shop") {
+      const shipId = s.activeShipId;
+      const ship = C.SHIPS[shipId];
+      const activeEq = C.resolveEquipmentLoadout(s.equipmentLoadouts, shipId, s.equipment);
+      const inventory = Array.isArray(s.equipment) ? s.equipment : [];
+      const equippedUids = new Set();
+      for (const sid of C.ALL_SHIP_ORDER) {
+        const row = s.equipmentLoadouts[sid];
+        if (!row) continue;
+        for (const slot of C.EQUIPMENT_SLOT_ORDER) {
+          if (row[slot] != null) equippedUids.add(row[slot]);
+        }
+      }
+      const equippedCount = C.EQUIPMENT_SLOT_ORDER.filter((slot) => activeEq[slot]).length;
+
+      const slotCards = C.EQUIPMENT_SLOT_ORDER.map((slot) => {
+        const slotDef = C.EQUIPMENT_SLOTS[slot];
+        const item = activeEq[slot];
+        const def = item ? C.EQUIPMENT[item.id] : null;
+        if (def) {
+          const rar = C.EQUIPMENT_RARITIES[def.rarity] || C.EQUIPMENT_RARITIES.common;
+          return `
+            <article class="module-slot-card equipment-slot-card occupied" style="--rarity:${rar.color};--slot-color:${slotDef.color}">
+              <div class="module-slot-head">
+                <span class="module-slot-label">${slotDef.name}</span>
+                <span class="badge module-rarity" style="border-color:${rar.color};color:${rar.color}">${rar.name.toUpperCase()}</span>
+              </div>
+              <h3>${def.name.toUpperCase()}</h3>
+              <div class="upgrade-effect">${equipmentEffectHtml(def)}</div>
+              <button class="btn-ghost module-unequip-btn" type="button" data-equipment-unequip="${slot}">UNEQUIP</button>
+            </article>
+          `;
+        }
+        return `
+          <article class="module-slot-card equipment-slot-card empty" style="--slot-color:${slotDef.color}">
+            <div class="module-slot-head">
+              <span class="module-slot-label">${slotDef.name}</span>
+              <span class="badge">EMPTY</span>
+            </div>
+            <h3>${slotDef.label.toUpperCase()}</h3>
+            <div class="upgrade-effect">${slotDef.description}</div>
+          </article>
+        `;
+      }).join("");
+
+      const shopCards = C.EQUIPMENT_ORDER.map((id) => {
+        const def = C.EQUIPMENT[id];
+        const slotDef = C.EQUIPMENT_SLOTS[def.slot];
+        const rar = C.EQUIPMENT_RARITIES[def.rarity] || C.EQUIPMENT_RARITIES.common;
+        const isAe = def.currency === "aetherium";
+        const balance = isAe ? s.aetherium || 0 : s.credits;
+        const priceLabel = `${formatNum(def.price)} ${isAe ? "AE" : "CR"}`;
+        const ownedCount = inventory.filter((it) => it && it.id === id).length;
+        const disabled = balance < def.price || inventory.length >= 60;
+        return `
+          <article class="upgrade-card module-card equipment-card" style="--rarity:${rar.color};--slot-color:${slotDef.color}">
+            <div class="upgrade-head">
+              <h3>${def.name.toUpperCase()}</h3>
+              <span class="badge module-rarity" style="border-color:${rar.color};color:${rar.color}">${rar.name.toUpperCase()}</span>
+            </div>
+            <div class="equipment-slot-tag">${slotDef.name} · TIER ${def.tier}${ownedCount > 0 ? ` · OWNED ×${ownedCount}` : ""}</div>
+            <div class="upgrade-effect">${def.description}<br>${equipmentEffectHtml(def)}</div>
+            <div class="module-card-actions">
+              <button class="${isAe ? "btn-primary aetherium-buy-btn" : "btn-primary"}" type="button" data-equipment-buy="${def.id}"${disabled ? " disabled" : ""}>BUY · ${priceLabel}</button>
+            </div>
+          </article>
+        `;
+      }).join("");
+
+      const sortedInventory = inventory.slice().sort((a, b) => {
+        const da = C.EQUIPMENT[a.id];
+        const db = C.EQUIPMENT[b.id];
+        const ra = da ? C.EQUIPMENT_RARITY_ORDER.indexOf(da.rarity) : -1;
+        const rb = db ? C.EQUIPMENT_RARITY_ORDER.indexOf(db.rarity) : -1;
+        return rb - ra || b.uid - a.uid;
+      });
+
+      const inventoryRows = sortedInventory.length
+        ? sortedInventory
+            .map((item) => {
+              const def = C.EQUIPMENT[item.id];
+              if (!def) return "";
+              const slotDef = C.EQUIPMENT_SLOTS[def.slot];
+              const rar = C.EQUIPMENT_RARITIES[def.rarity] || C.EQUIPMENT_RARITIES.common;
+              const locked = item.locked === true;
+              let equippedShip = null;
+              for (const sid of C.ALL_SHIP_ORDER) {
+                const row = s.equipmentLoadouts[sid];
+                if (row && C.EQUIPMENT_SLOT_ORDER.some((slot) => row[slot] === item.uid)) {
+                  equippedShip = sid;
+                  break;
+                }
+              }
+              const equippedHere = equippedShip === shipId;
+              const equipLabel = equippedHere
+                ? "EQUIPPED"
+                : equippedShip
+                  ? `MOVE TO ${ship.name.toUpperCase()}`
+                  : `EQUIP ON ${ship.name.toUpperCase()}`;
+              const scrap = C.getEquipmentScrapValue(def);
+              const scrapLabel = locked
+                ? "SCRAP LOCKED"
+                : `SCRAP +${formatNum(scrap.amount)} ${scrap.currency === "aetherium" ? "AE" : "CR"}`;
+              const scrapBtn = equippedShip
+                ? ""
+                : locked
+                  ? `<button class="btn-ghost module-scrap-btn" type="button" disabled>${scrapLabel}</button>`
+                  : `<button class="btn-ghost module-scrap-btn" type="button" data-equipment-scrap="${item.uid}">${scrapLabel}</button>`;
+              return `
+                <article class="upgrade-card module-card equipment-card${locked ? " locked" : ""}" style="--rarity:${rar.color};--slot-color:${slotDef.color}">
+                  <div class="upgrade-head">
+                    <h3>${def.name.toUpperCase()}</h3>
+                    <span class="badge module-rarity" style="border-color:${rar.color};color:${rar.color}">${rar.name.toUpperCase()}</span>
+                  </div>
+                  <div class="equipment-slot-tag">${slotDef.name} · ${equippedShip ? `INSTALLED ON ${C.SHIPS[equippedShip].name.toUpperCase()}` : "IN STORAGE"}${locked ? " · LOCKED" : ""}</div>
+                  <div class="upgrade-effect">${equipmentEffectHtml(def)}</div>
+                  <div class="module-card-actions">
+                    <button class="${equippedHere ? "btn-ghost" : "btn-primary"} module-equip-btn" type="button" data-equipment-equip="${item.uid}"${equippedHere ? " disabled" : ""}>${equipLabel}</button>
+                    <button class="btn-ghost module-lock-btn${locked ? " locked" : ""}" type="button" data-equipment-lock="${item.uid}" aria-pressed="${locked ? "true" : "false"}">${locked ? "UNLOCK" : "LOCK"}</button>
+                    ${scrapBtn}
+                  </div>
+                </article>
+              `;
+            })
+            .join("")
+        : `
+          <div class="module-empty">
+            NO EQUIPMENT IN THE ARSENAL
+            <span>Buy a weapon, shield generator or rocket launcher above. Aetherium (AE) is earned from Archons, Pyres, Shard Wardens, the Forge Sovereign and contract milestones.</span>
+          </div>
+        `;
+
+      hangarShopView.innerHTML = `
+        <div class="module-head-row">
+          <span>${ship.name.toUpperCase()} · ARSENAL ${equippedCount}/3</span>
+          <span>STORAGE ${inventory.length}/60</span>
+        </div>
+        <div class="module-slots-grid">${slotCards}</div>
+        <div class="module-section-head">
+          <span>ARSENAL SHOP</span>
+          <span>CREDITS · AETHERIUM</span>
+        </div>
+        <div class="upgrades-grid">${shopCards}</div>
+        <div class="module-section-head">
+          <span>OWNED EQUIPMENT</span>
+          <span>COMMON · RARE · LEGENDARY</span>
         </div>
         <div class="upgrades-grid">${inventoryRows}</div>
       `;
@@ -763,6 +1053,7 @@
   }
 
   function openHangar(tab) {
+    resetBulkScrapConfirm();
     cancelAimGesture();
     Audio.unlock();
     Audio.uiClick();
@@ -770,7 +1061,7 @@
     profileModal.classList.add("hidden");
     missionsModal.classList.add("hidden");
     hangarTab = tab || "ships";
-    hangarMessage.textContent = "Upgrades apply across your entire fleet. Recovered modules fit ship-specific sockets.";
+    hangarMessage.textContent = "Upgrades apply fleet-wide. Modules fit recovered sockets; equipment loadouts are shared across ships via the Arsenal SHOP.";
     renderHangar();
     if (hangarBody) hangarBody.scrollTop = 0;
     hangarModal.classList.remove("hidden");
@@ -778,6 +1069,7 @@
   }
 
   function closeHangar() {
+    resetBulkScrapConfirm();
     Audio.uiClick();
     hangarModal.classList.add("hidden");
     game.setPaused(false);
@@ -951,8 +1243,12 @@
   }
 
   function achievementRewardChips(reward) {
+    const mythicalTitle = !!(reward && reward.title && C.isMythicalTitle(reward.title));
     return Achievements.rewardParts(reward)
-      .map((part) => `<span class="reward-chip ${part.kind}">${part.text}</span>`)
+      .map((part) => {
+        const mythic = part.kind === "title" && mythicalTitle ? " mythical" : "";
+        return `<span class="reward-chip ${part.kind}${mythic}">${part.text}</span>`;
+      })
       .join("");
   }
 
@@ -967,10 +1263,11 @@
       ["GATE JUMPS", formatNum(stats.jumps)],
       ["CONTRACTS", `${formatNum(stats.missionsClaimed)}/${contractTotal}`],
       ["ROCKETS FIRED", formatNum(stats.rocketsFired)],
-      ["SHIPS OWNED", `${s.ownedShipIds.length}/${C.SHIP_ORDER.length}`],
+      ["SHIPS OWNED", `${C.SHIP_ORDER.filter((id) => s.ownedShipIds.includes(id)).length}/${C.SHIP_ORDER.length}`],
       ["SYSTEM UPGRADES", `${metrics.upgradesTotal}/${upgradeTotal}`],
       ["CREDITS EARNED", formatNum(stats.creditsEarned)],
       ["XP EARNED", formatNum(stats.xpEarned)],
+      ["AE EARNED", formatNum(stats.aetheriumEarned || 0)],
       ["HULL LOSSES", formatNum(stats.deaths)],
       ["FLIGHT TIME", Achievements.formatDuration(stats.playSeconds)],
       ["RIFT BEST SCORE", formatNum(stats.riftBestScore || 0)],
@@ -992,7 +1289,7 @@
     }).join("");
 
     return `
-      <section class="profile-hero" style="--profile-accent:${activeTitle.accent}">
+      <section class="profile-hero${activeTitle.mythical ? " mythical" : ""}" style="--profile-accent:${activeTitle.accent}${activeTitle.mythical ? `;--profile-glow:${activeTitle.glow}` : ""}">
         <div class="profile-hero-top">
           <span class="profile-emblem">${activeTitle.emblem}</span>
           <div class="profile-identity">
@@ -1006,6 +1303,7 @@
           <div class="mission-progress-track"><i style="width:${Math.round(info.ratio * 100)}%"></i></div>
           <div class="profile-pills">
             <span class="profile-pill credits"><strong>${formatNum(s.credits)}</strong> CR</span>
+            <span class="profile-pill aetherium"><strong>${formatNum(s.aetherium || 0)}</strong> AE</span>
             <span class="profile-pill awards"><strong>${summary.claimed}/${summary.total}</strong> AWARDS</span>
             <span class="profile-pill${summary.ready ? " ready" : ""}"><strong>${summary.ready}</strong> READY</span>
           </div>
@@ -1096,9 +1394,10 @@
         } else {
           action = `<span class="pilot-title-state locked">LOCKED</span>`;
         }
-        const source = t.achievementId ? `${t.unlocked ? "Unlocked by" : "Unlock"}: ${t.achievementName}` : t.requirement;
+        const baseSource = t.achievementId ? `${t.unlocked ? "Unlocked by" : "Unlock"}: ${t.achievementName}` : t.requirement;
+        const source = `${t.mythical ? "MYTHICAL · " : ""}${baseSource}`;
         return `
-          <article class="pilot-title-card${t.unlocked ? " unlocked" : " locked"}${t.equipped ? " equipped" : ""}" style="--accent:${t.accent}">
+          <article class="pilot-title-card${t.unlocked ? " unlocked" : " locked"}${t.equipped ? " equipped" : ""}${t.mythical ? " mythical" : ""}" style="--accent:${t.accent}${t.mythical && t.glow ? `;--glow:${t.glow}` : ""}">
             <span class="pilot-title-emblem">${t.emblem}</span>
             <div class="pilot-title-body">
               <span class="pilot-title-name">${t.title}</span>
@@ -1235,8 +1534,84 @@
     Audio.uiClick();
     renderHangar();
   });
+  tabShop.addEventListener("click", () => {
+    hangarTab = "shop";
+    Audio.uiClick();
+    renderHangar();
+  });
+
+  hangarShopView.addEventListener("click", (ev) => {
+    const buyBtn = ev.target.closest("button[data-equipment-buy]");
+    if (buyBtn && !buyBtn.disabled) {
+      const res = game.buyEquipment(buyBtn.getAttribute("data-equipment-buy"));
+      hangarMessage.textContent = res.message;
+      renderHangar();
+      return;
+    }
+    const equipBtn = ev.target.closest("button[data-equipment-equip]");
+    if (equipBtn && !equipBtn.disabled) {
+      const res = game.equipEquipment(Number(equipBtn.getAttribute("data-equipment-equip")));
+      hangarMessage.textContent = res.message;
+      renderHangar();
+      return;
+    }
+    const unequipBtn = ev.target.closest("button[data-equipment-unequip]");
+    if (unequipBtn && !unequipBtn.disabled) {
+      const res = game.unequipEquipment(unequipBtn.getAttribute("data-equipment-unequip"));
+      hangarMessage.textContent = res.message;
+      renderHangar();
+      return;
+    }
+    const lockBtn = ev.target.closest("button[data-equipment-lock]");
+    if (lockBtn && !lockBtn.disabled) {
+      const res = game.toggleEquipmentLock(Number(lockBtn.getAttribute("data-equipment-lock")));
+      hangarMessage.textContent = res.message;
+      renderHangar();
+      return;
+    }
+    const scrapBtn = ev.target.closest("button[data-equipment-scrap]");
+    if (scrapBtn && !scrapBtn.disabled) {
+      const res = game.scrapEquipment(Number(scrapBtn.getAttribute("data-equipment-scrap")));
+      hangarMessage.textContent = res.message;
+      renderHangar();
+    }
+  });
 
   hangarModulesView.addEventListener("click", (ev) => {
+    const bulkBtn = ev.target.closest("button[data-module-bulk]");
+    if (bulkBtn && !bulkBtn.disabled) {
+      const rarityId = bulkBtn.getAttribute("data-module-bulk");
+      const rar = C.MODULE_RARITIES[rarityId];
+      if (!rar) return;
+      if (bulkScrapConfirm !== rarityId) {
+        if (bulkScrapTimer) clearTimeout(bulkScrapTimer);
+        bulkScrapConfirm = rarityId;
+        bulkScrapTimer = setTimeout(() => {
+          bulkScrapTimer = null;
+          if (bulkScrapConfirm === rarityId) {
+            bulkScrapConfirm = null;
+            if (hangarTab === "modules" && !hangarModal.classList.contains("hidden")) renderHangar();
+          }
+        }, 3000);
+        Audio.uiClick();
+        hangarMessage.textContent = `Tap again to confirm selling all unequipped ${rar.name} modules.`;
+        renderHangar();
+        return;
+      }
+      resetBulkScrapConfirm();
+      const res = game.scrapModulesByRarity(rarityId);
+      hangarMessage.textContent = res.message;
+      renderHangar();
+      return;
+    }
+    resetBulkScrapConfirm();
+    const lockBtn = ev.target.closest("button[data-module-lock]");
+    if (lockBtn && !lockBtn.disabled) {
+      const res = game.toggleModuleLock(Number(lockBtn.getAttribute("data-module-lock")));
+      hangarMessage.textContent = res.message;
+      renderHangar();
+      return;
+    }
     const unequipBtn = ev.target.closest("button[data-module-unequip]");
     if (unequipBtn && !unequipBtn.disabled) {
       const res = game.unequipModule(Number(unequipBtn.getAttribute("data-module-unequip")));
@@ -1409,7 +1784,29 @@
   settingsCloseBtn.addEventListener("click", closeSettings);
   settingsAudioBtn.addEventListener("click", () => {
     Audio.unlock();
-    updateAudioLabels(game.toggleAudio());
+    const enabled = game.toggleAudio();
+    updateAudioLabels(enabled, game.state.settings.audioVolume);
+  });
+  settingsVolDownBtn.addEventListener("click", () => {
+    Audio.unlock();
+    const next = Math.max(0, (game.state.settings.audioVolume || 0) - 10);
+    game.setAudioVolume(next, true);
+    updateAudioLabels(game.state.settings.audio, game.state.settings.audioVolume);
+  });
+  settingsVolUpBtn.addEventListener("click", () => {
+    Audio.unlock();
+    const next = Math.min(100, (game.state.settings.audioVolume || 0) + 10);
+    game.setAudioVolume(next, true);
+    updateAudioLabels(game.state.settings.audio, game.state.settings.audioVolume);
+  });
+  settingsVolumeSlider.addEventListener("input", () => {
+    Audio.unlock();
+    const next = Number(settingsVolumeSlider.value);
+    game.setAudioVolume(next, false);
+    updateAudioLabels(game.state.settings.audio, game.state.settings.audioVolume);
+  });
+  settingsVolumeSlider.addEventListener("change", () => {
+    if (game.state.settings.audioVolume > 0) Audio.uiClick();
   });
   settingsHapticsBtn.addEventListener("click", () => {
     updateHapticsLabel(game.toggleHaptics());

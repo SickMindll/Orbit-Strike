@@ -3,6 +3,22 @@
 
   const NS = (global.OrbitStrike = global.OrbitStrike || {});
 
+  // Developer feature switches. Flip a flag here and rebuild to cleanly
+  // enable or hide a non-release feature everywhere (UI, saves, loadouts).
+  const FEATURES = Object.freeze({
+    debugShip: true
+  });
+
+  const PILOT_NAME_MAX_LENGTH = 16;
+  const DEFAULT_PILOT_NAME = "PILOT";
+
+  function sanitizePilotName(value) {
+    const raw = typeof value === "string" ? value : value == null ? "" : String(value);
+    const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+    const limited = Array.from(cleaned).slice(0, PILOT_NAME_MAX_LENGTH).join("").trim();
+    return limited || DEFAULT_PILOT_NAME;
+  }
+
   const WORLD = Object.freeze({
     width: 4800,
     height: 4800,
@@ -70,6 +86,24 @@
       radius: 25,
       moduleSlots: 2
     }),
+    corvus: Object.freeze({
+      id: "corvus",
+      name: "Corvus",
+      role: "COMMAND CRUISER",
+      description: "Emerald fleet-command cruiser with broad drone bays, three module sockets and balanced frontline durability.",
+      hull: 280,
+      shield: 220,
+      speed: 222,
+      laserDamage: 33,
+      rocketDamage: 92,
+      price: 15500,
+      laserColor: "#63ffc4",
+      accent: "#ffd166",
+      hullColor: "#eafff7",
+      wingColor: "#1d5146",
+      radius: 27,
+      moduleSlots: 3
+    }),
     titan: Object.freeze({
       id: "titan",
       name: "Titan",
@@ -105,10 +139,57 @@
       wingColor: "#4b2b7a",
       radius: 23,
       moduleSlots: 3
-    })
+    }),
+    typhon: Object.freeze({
+      id: "typhon",
+      name: "Typhon",
+      role: "MISSILE STRIKER",
+      description: "Aether-forged heavy missile fighter with swept delta wings and wing-mounted rocket pylons. Fighter speed with overwhelming salvo damage.",
+      hull: 330,
+      shield: 260,
+      speed: 215,
+      laserDamage: 36,
+      rocketDamage: 205,
+      price: 50,
+      currency: "aetherium",
+      laserColor: "#ffd84d",
+      accent: "#b8ff3d",
+      hullColor: "#dfe5ee",
+      wingColor: "#3a4150",
+      radius: 27,
+      moduleSlots: 3
+    }),
+    ...(FEATURES.debugShip
+      ? {
+          debug: Object.freeze({
+            id: "debug",
+            name: "Debug Dreadnought",
+            role: "DEVELOPER SHIP",
+            description: "Developer-only test hull with immense hull, shield, damage and 4x weapon, lock and sensor range. Free, hidden when FEATURES.debugShip is off, and excluded from fleet progression.",
+            debug: true,
+            hull: 50000,
+            shield: 30000,
+            speed: 310,
+            laserDamage: 2500,
+            rocketDamage: 8000,
+            price: 0,
+            laserColor: "#ff5ce1",
+            accent: "#7dfffb",
+            hullColor: "#f2ecff",
+            wingColor: "#3d2a6b",
+            radius: 32,
+            moduleSlots: 3,
+            rangeMult: 4
+          })
+        }
+      : {})
   });
 
-  const SHIP_ORDER = Object.freeze(["viper", "vanguard", "titan", "phantom"]);
+  const SHIP_ORDER = Object.freeze(["viper", "vanguard", "corvus", "titan", "phantom", "typhon"]);
+  const DEBUG_SHIP_ID = "debug";
+  const ALL_SHIP_ORDER = Object.freeze(
+    FEATURES.debugShip ? SHIP_ORDER.concat([DEBUG_SHIP_ID]) : SHIP_ORDER.slice()
+  );
   const DEFAULT_SHIP_ID = "viper";
 
   const UPGRADES = Object.freeze({
@@ -120,7 +201,8 @@
       maxLevel: 5,
       baseCost: 900,
       costGrowth: 1.85,
-      bonusPerLevel: 0.18
+      bonusPerLevel: 0.18,
+      aeCosts: Object.freeze([2, 5])
     }),
     shield: Object.freeze({
       id: "shield",
@@ -130,7 +212,8 @@
       maxLevel: 5,
       baseCost: 850,
       costGrowth: 1.8,
-      bonusPerLevel: 0.25
+      bonusPerLevel: 0.25,
+      aeCosts: Object.freeze([2, 5])
     }),
     hull: Object.freeze({
       id: "hull",
@@ -140,7 +223,8 @@
       maxLevel: 5,
       baseCost: 800,
       costGrowth: 1.75,
-      bonusPerLevel: 0.25
+      bonusPerLevel: 0.25,
+      aeCosts: Object.freeze([2, 5])
     }),
     engine: Object.freeze({
       id: "engine",
@@ -150,7 +234,8 @@
       maxLevel: 5,
       baseCost: 750,
       costGrowth: 1.75,
-      bonusPerLevel: 0.08
+      bonusPerLevel: 0.08,
+      aeCosts: Object.freeze([2, 5])
     }),
     drone: Object.freeze({
       id: "drone",
@@ -160,7 +245,8 @@
       maxLevel: 5,
       baseCost: 1100,
       costGrowth: 1.85,
-      bonusPerLevel: 0.18
+      bonusPerLevel: 0.18,
+      aeCosts: Object.freeze([2, 5])
     }),
     salvage: Object.freeze({
       id: "salvage",
@@ -173,7 +259,8 @@
       bonusPerLevel: 0,
       requiresUpgrade: "drone",
       rangeBase: 220,
-      rangePerLevel: 100
+      rangePerLevel: 100,
+      aeCosts: Object.freeze([3])
     }),
     repair: Object.freeze({
       id: "repair",
@@ -185,11 +272,62 @@
       costGrowth: 1.85,
       bonusPerLevel: 0,
       requiresUpgrade: "drone",
-      repairRates: [4, 7, 11]
+      repairRates: [4, 7, 11],
+      aeCosts: Object.freeze([3])
+    }),
+    firecontrol: Object.freeze({
+      id: "firecontrol",
+      name: "Fire Control",
+      short: "AUTO ROCKET SALVO",
+      description:
+        "LVL 1 automatically launches a rocket salvo while you fire the laser at a locked target in range. Higher levels react faster and trim rocket cooldown.",
+      maxLevel: 3,
+      baseCost: 2400,
+      costGrowth: 1.85,
+      bonusPerLevel: 0,
+      reactDelays: [0.7, 0.4, 0.15],
+      cooldownMults: [1.0, 0.95, 0.9],
+      aeCosts: Object.freeze([3])
+    }),
+    reactive: Object.freeze({
+      id: "reactive",
+      name: "Reactive Plating",
+      short: "-5% DMG TAKEN / lvl",
+      description:
+        "Reactive armor layers reduce all incoming damage, including enemy fire, hazards and solar flares. Higher levels require Aetherium.",
+      maxLevel: 5,
+      baseCost: 1100,
+      costGrowth: 1.85,
+      bonusPerLevel: 0.05,
+      aeCosts: Object.freeze([2, 5])
+    }),
+    ordnance: Object.freeze({
+      id: "ordnance",
+      name: "Ordnance Bay",
+      short: "+12% RKT DMG / -5% CD / lvl",
+      description:
+        "Boosts rocket damage and shortens rocket salvo cooldown for both manual salvos and Fire Control auto-salvos. Higher levels require Aetherium.",
+      maxLevel: 5,
+      baseCost: 1200,
+      costGrowth: 1.85,
+      bonusPerLevel: 0.12,
+      cooldownReductionPerLevel: 0.05,
+      aeCosts: Object.freeze([2, 5])
     })
   });
 
-  const UPGRADE_ORDER = Object.freeze(["laser", "shield", "hull", "engine", "drone", "salvage", "repair"]);
+  const UPGRADE_ORDER = Object.freeze([
+    "laser",
+    "shield",
+    "hull",
+    "engine",
+    "drone",
+    "salvage",
+    "repair",
+    "firecontrol",
+    "reactive",
+    "ordnance"
+  ]);
 
   const CONTROL_SETTINGS = Object.freeze({
     joystickSizes: Object.freeze(["small", "medium", "large"]),
@@ -354,10 +492,20 @@
       mult: 2.4,
       weight: 1,
       scrap: 2400
+    }),
+    mythical: Object.freeze({
+      id: "mythical",
+      name: "Mythical",
+      color: "#ff334d",
+      glow: "#ff1f45",
+      dark: "#7a0d20",
+      mult: 3.2,
+      weight: 0,
+      scrap: 6000
     })
   });
 
-  const MODULE_RARITY_ORDER = Object.freeze(["common", "rare", "epic", "legendary"]);
+  const MODULE_RARITY_ORDER = Object.freeze(["common", "rare", "epic", "legendary", "mythical"]);
 
   const MODULES = Object.freeze({
     rail: Object.freeze({
@@ -415,6 +563,243 @@
       if (uid == null) continue;
       const item = inv.find((it) => it && it.uid === uid);
       if (item && MODULES[item.id] && MODULE_RARITIES[item.rarity]) out.push(item);
+    }
+    return out;
+  }
+
+  // ---------- Equipment / Arsenal Shop ----------
+  // Aetherium is the premium currency, far rarer than credits. Top-tier gear costs AE.
+  const AETHERIUM = Object.freeze({
+    id: "aetherium",
+    name: "Aetherium",
+    code: "AE",
+    color: "#c58cff",
+    glow: "#8f5dff"
+  });
+
+  const EQUIPMENT_RARITIES = Object.freeze({
+    common: Object.freeze({
+      id: "common",
+      name: "Common",
+      color: "#9fb6c9",
+      mult: 1.0
+    }),
+    rare: Object.freeze({
+      id: "rare",
+      name: "Rare",
+      color: "#4ea8ff",
+      mult: 1.15
+    }),
+    legendary: Object.freeze({
+      id: "legendary",
+      name: "Legendary",
+      color: "#ffc247",
+      mult: 1.6
+    })
+  });
+
+  const EQUIPMENT_RARITY_ORDER = Object.freeze(["common", "rare", "legendary"]);
+
+  const EQUIPMENT_SLOTS = Object.freeze({
+    weapon: Object.freeze({
+      id: "weapon",
+      name: "WEAPON",
+      label: "Laser Weapon",
+      short: "WEAPON",
+      color: "#48f0ff",
+      description: "Adds flat laser damage and changes the pulse fire cycle."
+    }),
+    shield: Object.freeze({
+      id: "shield",
+      name: "SHIELD",
+      label: "Shield Generator",
+      short: "SHIELD",
+      color: "#8b7bff",
+      description: "Adds flat shield capacity and scales shield recharge."
+    }),
+    rocket: Object.freeze({
+      id: "rocket",
+      name: "ROCKET",
+      label: "Rocket Launcher",
+      short: "ROCKET",
+      color: "#ffb454",
+      description: "Sets the salvo size, per-rocket damage and launch cooldown."
+    })
+  });
+
+  const EQUIPMENT_SLOT_ORDER = Object.freeze(["weapon", "shield", "rocket"]);
+
+  const EQUIPMENT = Object.freeze({
+    pulse_repeater: Object.freeze({
+      id: "pulse_repeater",
+      slot: "weapon",
+      name: "Pulse Repeater",
+      rarity: "common",
+      tier: 1,
+      currency: "credits",
+      price: 900,
+      scrap: 360,
+      stats: Object.freeze({ damageBonus: 12, intervalMult: 0.85 }),
+      color: "#48f0ff",
+      description: "Rapid-fire emitter array. Lower damage per bolt, but a much faster pulse cycle."
+    }),
+    plasma_cutter: Object.freeze({
+      id: "plasma_cutter",
+      slot: "weapon",
+      name: "Plasma Cutter",
+      rarity: "rare",
+      tier: 2,
+      currency: "credits",
+      price: 5800,
+      scrap: 2300,
+      stats: Object.freeze({ damageBonus: 24, intervalMult: 1.0 }),
+      color: "#63e8ff",
+      description: "Balanced plasma weapon with a strong flat laser damage bonus."
+    }),
+    rail_driver: Object.freeze({
+      id: "rail_driver",
+      slot: "weapon",
+      name: "Rail Driver",
+      rarity: "legendary",
+      tier: 3,
+      currency: "aetherium",
+      price: 25,
+      scrap: 12,
+      stats: Object.freeze({ damageBonus: 40, intervalMult: 1.2 }),
+      color: "#ffc247",
+      description: "Aether-forged rail accelerator. Heavy, slower shots with the highest laser damage."
+    }),
+    deflector_array: Object.freeze({
+      id: "deflector_array",
+      slot: "shield",
+      name: "Deflector Array",
+      rarity: "common",
+      tier: 1,
+      currency: "credits",
+      price: 850,
+      scrap: 340,
+      stats: Object.freeze({ flatShield: 35, regenMult: 1.0 }),
+      color: "#9b8cff",
+      description: "Compact deflector grid that adds a flat shield buffer."
+    }),
+    aegis_generator: Object.freeze({
+      id: "aegis_generator",
+      slot: "shield",
+      name: "Aegis Generator",
+      rarity: "rare",
+      tier: 2,
+      currency: "credits",
+      price: 5500,
+      scrap: 2200,
+      stats: Object.freeze({ flatShield: 70, regenMult: 1.15 }),
+      color: "#6fa8ff",
+      description: "Reinforced shield generator with greater capacity and faster recharge."
+    }),
+    bastion_core: Object.freeze({
+      id: "bastion_core",
+      slot: "shield",
+      name: "Bastion Core",
+      rarity: "legendary",
+      tier: 3,
+      currency: "aetherium",
+      price: 20,
+      scrap: 10,
+      stats: Object.freeze({ flatShield: 120, regenMult: 1.3 }),
+      color: "#ffc247",
+      description: "Capital-grade shield core. Massive shield capacity and boosted recharge."
+    }),
+    r1_lance: Object.freeze({
+      id: "r1_lance",
+      slot: "rocket",
+      name: "R-1 Lance",
+      rarity: "common",
+      tier: 1,
+      currency: "credits",
+      price: 800,
+      scrap: 320,
+      stats: Object.freeze({ salvo: 1, damageMult: 1.3, cooldown: 4.2 }),
+      color: "#ffb454",
+      description: "Single-tube lance launcher. One heavy rocket per launch."
+    }),
+    r2_twin_pod: Object.freeze({
+      id: "r2_twin_pod",
+      slot: "rocket",
+      name: "R-2 Twin Pod",
+      rarity: "rare",
+      tier: 2,
+      currency: "credits",
+      price: 6000,
+      scrap: 2400,
+      stats: Object.freeze({ salvo: 2, damageMult: 0.8, cooldown: 5.0 }),
+      color: "#ff9b54",
+      description: "Twin-pod launcher. Fires two homing rockets in one salvo."
+    }),
+    r3_trident: Object.freeze({
+      id: "r3_trident",
+      slot: "rocket",
+      name: "R-3 Trident",
+      rarity: "legendary",
+      tier: 3,
+      currency: "aetherium",
+      price: 30,
+      scrap: 15,
+      stats: Object.freeze({ salvo: 3, damageMult: 0.58, cooldown: 5.8 }),
+      color: "#ffc247",
+      description: "Aether-forged triple rack. Fires three homing rockets at your locked target."
+    })
+  });
+
+  const EQUIPMENT_ORDER = Object.freeze([
+    "pulse_repeater",
+    "plasma_cutter",
+    "rail_driver",
+    "deflector_array",
+    "aegis_generator",
+    "bastion_core",
+    "r1_lance",
+    "r2_twin_pod",
+    "r3_trident"
+  ]);
+
+  function getEquipmentScrapValue(equipmentId) {
+    const def = typeof equipmentId === "string" ? EQUIPMENT[equipmentId] : equipmentId;
+    if (!def || !EQUIPMENT[def.id]) return null;
+    return { currency: def.currency, amount: def.scrap };
+  }
+
+  function resolveEquipmentLoadout(loadouts, shipId, inventory) {
+    const out = { weapon: null, shield: null, rocket: null };
+    const row =
+      loadouts && typeof loadouts[shipId] === "object" && loadouts[shipId] !== null
+        ? loadouts[shipId]
+        : null;
+    if (!row) return out;
+    const inv = Array.isArray(inventory) ? inventory : [];
+    for (const slot of EQUIPMENT_SLOT_ORDER) {
+      const uid = Number(row[slot]);
+      if (!Number.isFinite(uid) || uid < 1) continue;
+      const item = inv.find((it) => it && it.uid === uid);
+      const def = item && EQUIPMENT[item.id];
+      if (item && def && def.slot === slot) out[slot] = item;
+    }
+    return out;
+  }
+
+  function resolveEquippedEquipmentDefs(equipped) {
+    const out = { weapon: null, shield: null, rocket: null };
+    if (!equipped || typeof equipped !== "object") return out;
+    if (Array.isArray(equipped)) {
+      for (const item of equipped) {
+        const def = item && EQUIPMENT[item.id];
+        if (def && def.slot && !out[def.slot]) out[def.slot] = def;
+      }
+      return out;
+    }
+    for (const slot of EQUIPMENT_SLOT_ORDER) {
+      const entry = equipped[slot];
+      const id = entry && typeof entry === "object" ? entry.id : typeof entry === "string" ? entry : null;
+      const def = id ? EQUIPMENT[id] : null;
+      if (def && def.slot === slot) out[slot] = def;
     }
     return out;
   }
@@ -522,6 +907,7 @@
       fireRate: 2.15,
       credits: 2100,
       xp: 1550,
+      aetherium: 2,
       color: "#ff5266",
       coreColor: "#4f1022",
       radius: 40,
@@ -546,6 +932,25 @@
       minBand: 900,
       maxBand: 2150
     }),
+    pyre: Object.freeze({
+      id: "pyre",
+      name: "Pyre",
+      hull: 980,
+      shield: 720,
+      speed: 64,
+      damage: 44,
+      aggression: 520,
+      attackRange: 330,
+      fireRate: 2.9,
+      credits: 1100,
+      xp: 850,
+      aetherium: 1,
+      color: "#ff8a3d",
+      coreColor: "#6e220c",
+      radius: 30,
+      minBand: 900,
+      maxBand: 2150
+    }),
     warden: Object.freeze({
       id: "warden",
       name: "Shard Warden",
@@ -558,16 +963,94 @@
       fireRate: 2.4,
       credits: 4200,
       xp: 3200,
+      aetherium: 5,
       color: "#7ef7d4",
       coreColor: "#0d4a44",
       radius: 46,
       minBand: 1180,
       maxBand: 2080,
       boss: true
+    }),
+    sovereign: Object.freeze({
+      id: "sovereign",
+      name: "Forge Sovereign",
+      hull: 6400,
+      shield: 4200,
+      speed: 46,
+      damage: 28,
+      aggression: 980,
+      attackRange: 340,
+      fireRate: 2.2,
+      credits: 5200,
+      xp: 3800,
+      aetherium: 8,
+      color: "#ffb347",
+      coreColor: "#ff6a1f",
+      radius: 50,
+      minBand: 1180,
+      maxBand: 2080,
+      boss: true
+    }),
+    wraith: Object.freeze({
+      id: "wraith",
+      name: "Wraith",
+      hull: 380,
+      shield: 300,
+      speed: 168,
+      damage: 26,
+      aggression: 470,
+      attackRange: 265,
+      fireRate: 1.5,
+      credits: 620,
+      xp: 520,
+      color: "#c58cff",
+      coreColor: "#3d2370",
+      radius: 22,
+      minBand: 640,
+      maxBand: 2150
+    }),
+    aegis: Object.freeze({
+      id: "aegis",
+      name: "Aegis",
+      hull: 620,
+      shield: 780,
+      speed: 54,
+      damage: 16,
+      aggression: 500,
+      attackRange: 290,
+      fireRate: 2.6,
+      credits: 900,
+      xp: 720,
+      aetherium: 1,
+      color: "#6fd6ff",
+      coreColor: "#1d4e6b",
+      radius: 31,
+      minBand: 1000,
+      maxBand: 2100
+    }),
+    reaper: Object.freeze({
+      id: "reaper",
+      name: "Void Reaper",
+      hull: 7800,
+      shield: 5200,
+      speed: 44,
+      damage: 32,
+      aggression: 1000,
+      attackRange: 355,
+      fireRate: 2.0,
+      credits: 6800,
+      xp: 4600,
+      aetherium: 10,
+      color: "#c58cff",
+      coreColor: "#5b2bd6",
+      radius: 54,
+      minBand: 1180,
+      maxBand: 2080,
+      boss: true
     })
   });
 
-  const NPC_ORDER = Object.freeze(["skimmer", "corsair", "sentinel", "viperion", "overlord", "archon", "lancer", "warden"]);
+  const NPC_ORDER = Object.freeze(["skimmer", "corsair", "sentinel", "viperion", "overlord", "archon", "lancer", "pyre", "wraith", "aegis", "warden", "sovereign", "reaper"]);
 
   const ORE_TYPES = Object.freeze({
     gold: Object.freeze({
@@ -662,7 +1145,7 @@
           title: "Apex Predator",
           brief: "An Archon has entered Sector A-3. Break the flagship and the Rift will remember your name.",
           objective: Object.freeze({ type: "kill", enemy: "archon", count: 1 }),
-          rewards: Object.freeze({ credits: 3200, xp: 1500, ammo: Object.freeze({ id: "sab", qty: 120 }) })
+          rewards: Object.freeze({ credits: 3200, xp: 1500, aetherium: 4, ammo: Object.freeze({ id: "sab", qty: 120 }) })
         })
       ])
     }),
@@ -706,7 +1189,7 @@
           title: "Solarite Rush",
           brief: "Solarite burns hot enough to power capital ships. Claim five nodes from the outer sectors.",
           objective: Object.freeze({ type: "ore", ore: "solarite", count: 5 }),
-          rewards: Object.freeze({ credits: 2800, xp: 1200, ammo: Object.freeze({ id: "x3", qty: 100 }) })
+          rewards: Object.freeze({ credits: 2800, xp: 1200, aetherium: 3, ammo: Object.freeze({ id: "x3", qty: 100 }) })
         })
       ])
     }),
@@ -750,7 +1233,7 @@
           title: "Sovereign of the Rift",
           brief: "Only an Archon can hold the Apex Rift. Destroy one in A-3 to complete the charter.",
           objective: Object.freeze({ type: "kill", enemy: "archon", sector: "A-3", count: 1 }),
-          rewards: Object.freeze({ credits: 4000, xp: 1800, ammo: Object.freeze({ id: "sab", qty: 130 }) })
+          rewards: Object.freeze({ credits: 4000, xp: 1800, aetherium: 4, ammo: Object.freeze({ id: "sab", qty: 130 }) })
         })
       ])
     }),
@@ -794,13 +1277,101 @@
           title: "Warden's End",
           brief: "The Warden reforms as long as its core shard survives. Shatter it twice in A-4 to seal the Belt.",
           objective: Object.freeze({ type: "kill", enemy: "warden", sector: "A-4", count: 2 }),
-          rewards: Object.freeze({ credits: 6500, xp: 3000, ammo: Object.freeze({ id: "sab", qty: 200 }) })
+          rewards: Object.freeze({ credits: 6500, xp: 3000, aetherium: 8, ammo: Object.freeze({ id: "sab", qty: 200 }) })
+        })
+      ])
+    }),
+    cinder: Object.freeze({
+      id: "cinder",
+      name: "CINDER",
+      title: "Forge Frontier",
+      tagline: "Cross into A-5 Cinder Reach, break its Pyre batteries, and claim the Solarite furnaces.",
+      accent: "#ff9b54",
+      missions: Object.freeze([
+        Object.freeze({
+          id: "cinder-1",
+          title: "Into the Furnace",
+          brief: "The amber gate in A-4 burns toward Cinder Reach. Jump through and enter sector A-5.",
+          objective: Object.freeze({ type: "jump", to: "A-5", count: 1 }),
+          rewards: Object.freeze({ credits: 3200, xp: 1400, ammo: Object.freeze({ id: "sab", qty: 100 }) })
+        }),
+        Object.freeze({
+          id: "cinder-2",
+          title: "Cinder Patrol",
+          brief: "Hostile battle groups hold the forge lanes of A-5. Destroy five ships inside Cinder Reach.",
+          objective: Object.freeze({ type: "kill", sector: "A-5", count: 5 }),
+          rewards: Object.freeze({ credits: 3800, xp: 1700, ammo: Object.freeze({ id: "x3", qty: 120 }) })
+        }),
+        Object.freeze({
+          id: "cinder-3",
+          title: "Pyre Hunt",
+          brief: "Solar-forged Pyre artillery ships are burning the forge lanes of A-5. Break four of them inside Cinder Reach.",
+          objective: Object.freeze({ type: "kill", enemy: "pyre", sector: "A-5", count: 4 }),
+          rewards: Object.freeze({ credits: 4600, xp: 2100, ammo: Object.freeze({ id: "sab", qty: 140 }) })
+        }),
+        Object.freeze({
+          id: "cinder-4",
+          title: "Solarite Furnace",
+          brief: "The Reach's crust is molten Solarite. Harvest ten nodes in A-5 to feed the fleet reactors.",
+          objective: Object.freeze({ type: "ore", ore: "solarite", sector: "A-5", count: 10 }),
+          rewards: Object.freeze({ credits: 5200, xp: 2400, ammo: Object.freeze({ id: "x3", qty: 150 }) })
+        }),
+        Object.freeze({
+          id: "cinder-5",
+          title: "Forge Sovereign",
+          brief: "The Forge Sovereign has anchored itself in the heart of Cinder Reach. Break its furnace core and bring it down in A-5 to cool the furnaces.",
+          objective: Object.freeze({ type: "kill", enemy: "sovereign", sector: "A-5", count: 1 }),
+          rewards: Object.freeze({ credits: 8000, xp: 3600, aetherium: 10, ammo: Object.freeze({ id: "sab", qty: 220 }) })
+        })
+      ])
+    }),
+    void: Object.freeze({
+      id: "void",
+      name: "VOID",
+      title: "Void Graveyard",
+      tagline: "Pass the violet gate into A-6 Void Graveyard, break the Aegis shield wall, and shatter the Void Reaper.",
+      accent: "#b48cff",
+      missions: Object.freeze([
+        Object.freeze({
+          id: "void-1",
+          title: "Beyond the Veil",
+          brief: "The violet gate in A-5 hums with collapsed gravity. Jump through and enter sector A-6.",
+          objective: Object.freeze({ type: "jump", to: "A-6", count: 1 }),
+          rewards: Object.freeze({ credits: 4200, xp: 1900, ammo: Object.freeze({ id: "sab", qty: 110 }) })
+        }),
+        Object.freeze({
+          id: "void-2",
+          title: "Wraith Patrol",
+          brief: "Wraith raiders phase in and out of the graveyard lanes. Burn down four of them in A-6.",
+          objective: Object.freeze({ type: "kill", enemy: "wraith", sector: "A-6", count: 4 }),
+          rewards: Object.freeze({ credits: 4800, xp: 2200, ammo: Object.freeze({ id: "x3", qty: 130 }) })
+        }),
+        Object.freeze({
+          id: "void-3",
+          title: "Break the Aegis",
+          brief: "Aegis shield projectors keep the graveyard fleet alive. Destroy two of them inside A-6.",
+          objective: Object.freeze({ type: "kill", enemy: "aegis", sector: "A-6", count: 2 }),
+          rewards: Object.freeze({ credits: 5400, xp: 2400, ammo: Object.freeze({ id: "x4", qty: 40 }) })
+        }),
+        Object.freeze({
+          id: "void-4",
+          title: "Grave Harvest",
+          brief: "The collapsed stars of the Void Graveyard bleed Solarite. Harvest twelve nodes in A-6.",
+          objective: Object.freeze({ type: "ore", ore: "solarite", sector: "A-6", count: 12 }),
+          rewards: Object.freeze({ credits: 6000, xp: 2800, ammo: Object.freeze({ id: "sab", qty: 160 }) })
+        }),
+        Object.freeze({
+          id: "void-5",
+          title: "Void Reaper",
+          brief: "The Void Reaper guards the heart of the graveyard. Break its rift core and bring it down in A-6.",
+          objective: Object.freeze({ type: "kill", enemy: "reaper", sector: "A-6", count: 1 }),
+          rewards: Object.freeze({ credits: 9500, xp: 4200, aetherium: 12, ammo: Object.freeze({ id: "x4", qty: 70 }) })
         })
       ])
     })
   });
 
-  const MISSION_TRACK_ORDER = Object.freeze(["combat", "salvage", "expedition", "shard"]);
+  const MISSION_TRACK_ORDER = Object.freeze(["combat", "salvage", "expedition", "shard", "cinder", "void"]);
 
   const ORE_ORDER = Object.freeze(["gold", "cyan", "nova", "solarite"]);
 
@@ -847,9 +1418,9 @@
       category: "combat",
       name: "Shipbreaker",
       emblem: "▲",
-      description: "Destroy 100 hostile ships.",
+      description: "Destroy 250 hostile ships.",
       metric: "kills",
-      goal: 100,
+      goal: 250,
       reward: { credits: 1400, xp: 550, ammo: { id: "x3", qty: 50 }, title: "SHIPBREAKER" }
     },
     {
@@ -857,9 +1428,9 @@
       category: "combat",
       name: "Rift Legend",
       emblem: "★",
-      description: "Destroy 300 hostile ships.",
+      description: "Destroy 1,000 hostile ships.",
       metric: "kills",
-      goal: 300,
+      goal: 1000,
       reward: { credits: 3200, xp: 1300, title: "RIFT LEGEND" }
     },
     {
@@ -877,9 +1448,9 @@
       category: "combat",
       name: "Archon Slayer",
       emblem: "✹",
-      description: "Destroy an Archon flagship.",
+      description: "Destroy 3 Archon flagships.",
       metric: "archonKills",
-      goal: 1,
+      goal: 3,
       reward: { credits: 800, xp: 350, ammo: { id: "sab", qty: 60 }, title: "ARCHON SLAYER" }
     },
     {
@@ -907,10 +1478,70 @@
       category: "combat",
       name: "Warden Slayer",
       emblem: "❖",
-      description: "Shatter the Shard Warden in the A-4 Shard Belt.",
+      description: "Shatter the Shard Warden three times in the A-4 Shard Belt.",
       metric: "wardenKills",
-      goal: 1,
+      goal: 3,
       reward: { credits: 2200, xp: 950, ammo: { id: "sab", qty: 90 }, title: "WARDEN SLAYER" }
+    },
+    {
+      id: "sovereign_slayer",
+      category: "combat",
+      name: "Sovereign Slayer",
+      emblem: "☀",
+      description: "Destroy the Forge Sovereign three times in the A-5 Cinder Reach.",
+      metric: "sovereignKills",
+      goal: 3,
+      reward: { credits: 4200, xp: 1800, aetherium: 3, ammo: { id: "sab", qty: 120 }, title: "SUNBREAKER" }
+    },
+    {
+      id: "forge_breaker",
+      category: "combat",
+      name: "Forge Breaker",
+      emblem: "✹",
+      description: "Destroy 100 Lancer railgun frigates.",
+      metric: "lancerKills",
+      goal: 100,
+      reward: { credits: 5200, xp: 2400, ammo: { id: "sab", qty: 160 }, title: "FORGE BREAKER" }
+    },
+    {
+      id: "pyre_hunter",
+      category: "combat",
+      name: "Pyre Hunter",
+      emblem: "☄",
+      description: "Destroy 50 Pyre solar artillery ships in the Cinder Reach.",
+      metric: "pyreKills",
+      goal: 50,
+      reward: { credits: 3400, xp: 1500, ammo: { id: "sab", qty: 130 }, title: "PYRE HUNTER" }
+    },
+    {
+      id: "wraith_hunter",
+      category: "combat",
+      name: "Wraith Hunter",
+      emblem: "☾",
+      description: "Destroy 50 Wraith phase raiders in the Void Graveyard.",
+      metric: "wraithKills",
+      goal: 50,
+      reward: { credits: 4200, xp: 1900, ammo: { id: "sab", qty: 130 }, title: "WRAITH HUNTER" }
+    },
+    {
+      id: "aegis_breaker",
+      category: "combat",
+      name: "Aegis Breaker",
+      emblem: "⬡",
+      description: "Destroy 25 Aegis shield projectors in the Void Graveyard.",
+      metric: "aegisKills",
+      goal: 25,
+      reward: { credits: 3800, xp: 1700, ammo: { id: "x4", qty: 40 }, title: "AEGIS BREAKER" }
+    },
+    {
+      id: "reaper_slayer",
+      category: "combat",
+      name: "Reaper Slayer",
+      emblem: "☠",
+      description: "Destroy the Void Reaper three times in the A-6 Void Graveyard.",
+      metric: "reaperKills",
+      goal: 3,
+      reward: { credits: 6000, xp: 2500, aetherium: 5, ammo: { id: "sab", qty: 160 }, title: "VOID REAPER" }
     },
     {
       id: "rift_contender",
@@ -927,9 +1558,9 @@
       category: "combat",
       name: "Rift Breaker",
       emblem: "❖",
-      description: "Clear Wave 5 and defeat the Rift Warden.",
+      description: "Clear Wave 10 and defeat the Forge Sovereign in Rift Trials.",
       metric: "riftBestWave",
-      goal: 5,
+      goal: 10,
       reward: { credits: 1400, xp: 600, ammo: { id: "x3", qty: 60 }, title: "RIFT BREAKER" }
     },
     {
@@ -937,9 +1568,9 @@
       category: "combat",
       name: "Rift Ascendant",
       emblem: "★",
-      description: "Clear Wave 10 in Rift Trials.",
+      description: "Clear Wave 15 and defeat the Shard Warden in Rift Trials.",
       metric: "riftBestWave",
-      goal: 10,
+      goal: 15,
       reward: { credits: 3200, xp: 1300, ammo: { id: "sab", qty: 90 }, title: "RIFT ASCENDANT" }
     },
     {
@@ -947,9 +1578,9 @@
       category: "combat",
       name: "Rift Sovereign",
       emblem: "✹",
-      description: "Set a Rift Trials high score of 25,000 or more.",
+      description: "Set a Rift Trials high score of 50,000 or more.",
       metric: "riftBestScore",
-      goal: 25000,
+      goal: 50000,
       reward: { credits: 2600, xp: 1000, title: "RIFT SOVEREIGN" }
     },
 
@@ -979,9 +1610,9 @@
       category: "salvage",
       name: "Asteroid Tycoon",
       emblem: "★",
-      description: "Collect 400 ore pickups.",
+      description: "Collect 1,500 ore pickups.",
       metric: "ore",
-      goal: 400,
+      goal: 1500,
       reward: { credits: 2800, xp: 1200, title: "ASTEROID TYCOON" }
     },
     {
@@ -1009,9 +1640,9 @@
       category: "salvage",
       name: "Salvage King",
       emblem: "◆",
-      description: "Recover 40 cargo crates.",
+      description: "Recover 150 cargo crates.",
       metric: "cargo",
-      goal: 40,
+      goal: 150,
       reward: { credits: 1400, xp: 600, ammo: { id: "sab", qty: 70 }, title: "SALVAGE KING" }
     },
 
@@ -1057,13 +1688,33 @@
       reward: { credits: 900, xp: 400 }
     },
     {
+      id: "cinder_walker",
+      category: "exploration",
+      name: "Cinder Walker",
+      emblem: "★",
+      description: "Mine 100 Solarite from the outer belts.",
+      metric: "solarite",
+      goal: 100,
+      reward: { credits: 1400, xp: 600, title: "CINDER ACE" }
+    },
+    {
+      id: "void_walker",
+      category: "exploration",
+      name: "Void Walker",
+      emblem: "☾",
+      description: "Enter the Void Graveyard in sector A-6.",
+      metric: "a6Visited",
+      goal: 1,
+      reward: { credits: 2200, xp: 950, title: "VOID WALKER" }
+    },
+    {
       id: "void_voyager",
       category: "exploration",
       name: "Void Voyager",
       emblem: "★",
-      description: "Make 25 gate jumps.",
+      description: "Make 100 gate jumps.",
       metric: "jumps",
-      goal: 25,
+      goal: 100,
       reward: { credits: 1100, xp: 480, title: "VOID VOYAGER" }
     },
 
@@ -1123,7 +1774,7 @@
       category: "fleet",
       name: "Fleet Architect",
       emblem: "★",
-      description: "Max all five ship systems to LVL 5.",
+      description: "Max every ship system to its maximum level.",
       metric: "allMaxed",
       goal: 1,
       reward: { credits: 5000, xp: 2000, title: "FLEET ARCHITECT" }
@@ -1143,9 +1794,9 @@
       category: "fleet",
       name: "Sector Legend",
       emblem: "★",
-      description: "Reach pilot level 20.",
+      description: "Reach pilot level 30.",
       metric: "level",
-      goal: 20,
+      goal: 30,
       reward: { credits: 2400, xp: 800, title: "SECTOR LEGEND" }
     },
 
@@ -1175,9 +1826,9 @@
       category: "contracts",
       name: "Contract Master",
       emblem: "★",
-      description: "Claim all 20 contract rewards.",
+      description: "Claim all 30 contract rewards.",
       metric: "missionsClaimed",
-      goal: 20,
+      goal: 30,
       reward: { credits: 3500, xp: 1500, title: "CONTRACT MASTER" }
     }
   ];
@@ -1203,6 +1854,28 @@
 
   const ACHIEVEMENT_ORDER = Object.freeze(ACHIEVEMENT_DEFS.map((def) => def.id));
   const DEFAULT_TITLE = "ROOKIE PILOT";
+  const MYTHICAL_TITLES = Object.freeze([
+    "RIFT LEGEND",
+    "SUNBREAKER",
+    "FORGE BREAKER",
+    "RIFT ASCENDANT",
+    "RIFT SOVEREIGN",
+    "FLEET ARCHITECT",
+    "CONTRACT MASTER",
+    "VOID REAPER"
+  ]);
+
+  function isMythicalTitle(title) {
+    return MYTHICAL_TITLES.indexOf(title) !== -1;
+  }
+
+  function getTitleMeta(title) {
+    if (isMythicalTitle(title)) {
+      const rarity = MODULE_RARITIES.mythical;
+      return { rarity: "mythical", mythical: true, color: rarity.color, glow: rarity.glow };
+    }
+    return { rarity: "standard", mythical: false, color: null, glow: null };
+  }
 
   // Deterministic PRNG so each sector keeps its own memorable asteroid belt.
   function createSeededRandom(seed) {
@@ -1480,12 +2153,124 @@
           spawnY: 2400,
           color: "#ff6b52",
           label: "GATE -> A-3"
+        },
+        {
+          id: "a4-to-a5",
+          x: 4160,
+          y: 2400,
+          targetSector: "A-5",
+          spawnX: 820,
+          spawnY: 2400,
+          color: "#ff9b54",
+          label: "GATE -> A-5"
         }
       ],
       seed: 558127,
       asteroidCount: 54,
       asteroidMin: 30,
       asteroidMax: 82
+    },
+    "A-5": {
+      id: "A-5",
+      name: "Cinder Reach",
+      threat: "APEX",
+      threatColor: "#ff7a45",
+      hasBase: false,
+      rewardMult: 2.65,
+      oreCount: 64,
+      oreWeights: { gold: 10, cyan: 14, nova: 28, solarite: 48 },
+      spawnCounts: { sentinel: 3, viperion: 6, overlord: 5, lancer: 4, archon: 2, pyre: 4, sovereign: 1 },
+      palette: {
+        bgCenter: "#2a1408",
+        bgMid: "#160a04",
+        bgEdge: "#080301",
+        grid: "rgba(255, 140, 64, 0.15)",
+        border: "rgba(255, 154, 82, 0.55)",
+        nebulae: [
+          { x: 1200, y: 1250, rx: 820, ry: 560, color: "rgba(255, 112, 40, 0.16)" },
+          { x: 3500, y: 1550, rx: 780, ry: 600, color: "rgba(255, 190, 84, 0.12)" },
+          { x: 2400, y: 2500, rx: 900, ry: 660, color: "rgba(214, 64, 32, 0.13)" },
+          { x: 1400, y: 3700, rx: 760, ry: 540, color: "rgba(255, 146, 58, 0.11)" },
+          { x: 3720, y: 3580, rx: 760, ry: 580, color: "rgba(255, 208, 130, 0.09)" }
+        ],
+        rockLight: "#8a6a58",
+        rockLightAlt: "#96704e",
+        rockMid: "#43302a",
+        rockDark: "#1c100c",
+        rockStroke: "#a86945"
+      },
+      gates: [
+        {
+          id: "a5-to-a4",
+          x: 640,
+          y: 2400,
+          targetSector: "A-4",
+          spawnX: 3980,
+          spawnY: 2400,
+          color: "#ff8a3d",
+          label: "GATE -> A-4"
+        },
+        {
+          id: "a5-to-a6",
+          x: 4160,
+          y: 2400,
+          targetSector: "A-6",
+          spawnX: 820,
+          spawnY: 2400,
+          color: "#b48cff",
+          label: "GATE -> A-6"
+        }
+      ],
+      seed: 673921,
+      asteroidCount: 60,
+      asteroidMin: 32,
+      asteroidMax: 88
+    },
+    "A-6": {
+      id: "A-6",
+      name: "Void Graveyard",
+      threat: "VOID",
+      threatColor: "#b48cff",
+      hasBase: false,
+      rewardMult: 3.15,
+      oreCount: 70,
+      oreWeights: { gold: 8, cyan: 10, nova: 26, solarite: 56 },
+      spawnCounts: { viperion: 4, overlord: 4, lancer: 4, pyre: 3, archon: 2, wraith: 5, aegis: 2, reaper: 1 },
+      palette: {
+        bgCenter: "#1b1233",
+        bgMid: "#0d0820",
+        bgEdge: "#05030c",
+        grid: "rgba(148, 112, 255, 0.14)",
+        border: "rgba(190, 154, 255, 0.55)",
+        nebulae: [
+          { x: 1250, y: 1250, rx: 820, ry: 560, color: "rgba(140, 92, 255, 0.16)" },
+          { x: 3500, y: 1550, rx: 760, ry: 600, color: "rgba(72, 196, 255, 0.10)" },
+          { x: 2400, y: 2500, rx: 900, ry: 660, color: "rgba(92, 44, 188, 0.14)" },
+          { x: 1400, y: 3700, rx: 760, ry: 540, color: "rgba(190, 126, 255, 0.11)" },
+          { x: 3720, y: 3580, rx: 760, ry: 580, color: "rgba(64, 140, 214, 0.10)" }
+        ],
+        rockLight: "#6e648e",
+        rockLightAlt: "#7e688a",
+        rockMid: "#342c4c",
+        rockDark: "#151024",
+        rockStroke: "#8070b2"
+      },
+      gates: [
+        {
+          id: "a6-to-a5",
+          x: 640,
+          y: 2400,
+          targetSector: "A-5",
+          spawnX: 3980,
+          spawnY: 2400,
+          color: "#ff9b54",
+          label: "GATE -> A-5"
+        }
+      ],
+      seed: 884217,
+      asteroidCount: 68,
+      asteroidMin: 34,
+      asteroidMax: 96
     }
   };
 
@@ -1531,6 +2316,34 @@
       damage: 12,
       cooldownMin: 35,
       cooldownMax: 55
+    }),
+    flare: Object.freeze({
+      id: "flare",
+      name: "Solar Flare",
+      warning: "SOLAR FLARE INBOUND",
+      activeLabel: "SOLAR FLARE",
+      color: "#ff9a3d",
+      accent: "#fff0b8",
+      tone: "danger",
+      warnTime: 2.6,
+      duration: 7.2,
+      damage: 16,
+      cooldownMin: 35,
+      cooldownMax: 55
+    }),
+    void: Object.freeze({
+      id: "void",
+      name: "Gravity Well",
+      warning: "GRAVITY WELL INBOUND",
+      activeLabel: "GRAVITY WELL",
+      color: "#a87cff",
+      accent: "#e6d6ff",
+      tone: "cyan",
+      warnTime: 2.6,
+      duration: 7.4,
+      damage: 18,
+      cooldownMin: 35,
+      cooldownMax: 55
     })
   });
 
@@ -1538,11 +2351,13 @@
     "A-1": Object.freeze(["meteor"]),
     "A-2": Object.freeze(["ion", "meteor"]),
     "A-3": Object.freeze(["ion", "shard"]),
-    "A-4": Object.freeze(["shard", "meteor"])
+    "A-4": Object.freeze(["shard", "meteor"]),
+    "A-5": Object.freeze(["flare", "meteor"]),
+    "A-6": Object.freeze(["void", "shard"])
   });
 
   const SECTORS = {};
-  const SECTOR_ORDER = Object.freeze(["A-1", "A-2", "A-3", "A-4"]);
+  const SECTOR_ORDER = Object.freeze(["A-1", "A-2", "A-3", "A-4", "A-5", "A-6"]);
   for (const id of SECTOR_ORDER) {
     const d = SECTOR_DEFS[id];
     SECTORS[id] = Object.freeze({
@@ -1564,6 +2379,7 @@
 
   const RIFT = Object.freeze({
     bossEvery: 5,
+    bossOrder: Object.freeze(["warden", "sovereign", "reaper"]),
     introSeconds: 2.6,
     intermissionSeconds: 3.0,
     maxEnemies: 12,
@@ -1613,10 +2429,28 @@
     return SECTORS[id] || SECTORS[WORLD.defaultSectorId];
   }
 
-  function getUpgradeCost(upgradeId, currentLevel) {
+  function getUpgradeCostInfo(upgradeId, currentLevel) {
     const def = UPGRADES[upgradeId];
     if (!def || currentLevel >= def.maxLevel) return null;
-    return Math.round((def.baseCost * Math.pow(def.costGrowth, currentLevel)) / 25) * 25;
+    const aeCosts = Array.isArray(def.aeCosts) ? def.aeCosts : [];
+    const creditLevels = def.maxLevel - aeCosts.length;
+    if (currentLevel >= creditLevels) {
+      return {
+        currency: "aetherium",
+        code: "AE",
+        amount: aeCosts[currentLevel - creditLevels]
+      };
+    }
+    return {
+      currency: "credits",
+      code: "CR",
+      amount: Math.round((def.baseCost * Math.pow(def.costGrowth, currentLevel)) / 25) * 25
+    };
+  }
+
+  function getUpgradeCost(upgradeId, currentLevel) {
+    const info = getUpgradeCostInfo(upgradeId, currentLevel);
+    return info ? info.amount : null;
   }
 
   function getLevelInfo(xp) {
@@ -1638,7 +2472,7 @@
     };
   }
 
-  function computeShipStats(shipId, upgrades, equippedModules) {
+  function computeShipStats(shipId, upgrades, equippedModules, equippedEquipment) {
     const ship = SHIPS[shipId] || SHIPS[DEFAULT_SHIP_ID];
     const u = upgrades || {};
     const hullLvl = u.hull || 0;
@@ -1648,6 +2482,18 @@
     const droneLvl = Math.max(0, Math.min(UPGRADES.drone.maxLevel, Math.floor(Number(u.drone) || 0)));
     const salvageLvl = Math.max(0, Math.min(UPGRADES.salvage.maxLevel, Math.floor(Number(u.salvage) || 0)));
     const repairLvl = Math.max(0, Math.min(UPGRADES.repair.maxLevel, Math.floor(Number(u.repair) || 0)));
+    const fireControlLvl = Math.max(
+      0,
+      Math.min(UPGRADES.firecontrol.maxLevel, Math.floor(Number(u.firecontrol) || 0))
+    );
+    const reactiveLvl = Math.max(0, Math.min(UPGRADES.reactive.maxLevel, Math.floor(Number(u.reactive) || 0)));
+    const ordnanceLvl = Math.max(0, Math.min(UPGRADES.ordnance.maxLevel, Math.floor(Number(u.ordnance) || 0)));
+    const damageReduction = Math.round(Math.min(1, reactiveLvl * UPGRADES.reactive.bonusPerLevel) * 1000) / 1000;
+    const ordnanceDamageMult = 1 + ordnanceLvl * UPGRADES.ordnance.bonusPerLevel;
+    const ordnanceCooldownMult = Math.max(
+      0.5,
+      1 - ordnanceLvl * UPGRADES.ordnance.cooldownReductionPerLevel
+    );
 
     let railPct = 0;
     let platingPct = 0;
@@ -1663,7 +2509,29 @@
       else if (item.id === "overclock") overclockPct += bonus;
     }
 
-    const laserDamage = Math.round(ship.laserDamage * (1 + laserLvl * UPGRADES.laser.bonusPerLevel + railPct));
+    const eqDefs = resolveEquippedEquipmentDefs(equippedEquipment);
+    const weaponDef = eqDefs.weapon;
+    const shieldDef = eqDefs.shield;
+    const rocketDef = eqDefs.rocket;
+    const weaponDamage = weaponDef ? weaponDef.stats.damageBonus : 0;
+    const weaponIntervalMult = weaponDef ? weaponDef.stats.intervalMult : 1;
+    const shieldFlat = shieldDef ? shieldDef.stats.flatShield : 0;
+    const shieldRegenMult = shieldDef ? shieldDef.stats.regenMult : 1;
+    const rocketSalvo = rocketDef ? rocketDef.stats.salvo : 1;
+    const rocketDamageMult = rocketDef ? rocketDef.stats.damageMult : 1;
+    const baseRocketCooldown = rocketDef ? rocketDef.stats.cooldown : WORLD.rocketCooldown;
+    const autoRocketActive = fireControlLvl > 0;
+    const autoRocketDelay = autoRocketActive ? UPGRADES.firecontrol.reactDelays[fireControlLvl - 1] : 0;
+    const autoRocketCooldownMult = autoRocketActive
+      ? UPGRADES.firecontrol.cooldownMults[fireControlLvl - 1]
+      : 1;
+    const rocketCooldown =
+      Math.round((baseRocketCooldown * autoRocketCooldownMult * ordnanceCooldownMult + 1e-9) * 100) / 100;
+
+    const rangeMult = Number.isFinite(ship.rangeMult) && ship.rangeMult > 0 ? ship.rangeMult : 1;
+    const laserDamage = Math.round(
+      (ship.laserDamage + weaponDamage) * (1 + laserLvl * UPGRADES.laser.bonusPerLevel + railPct)
+    );
     const droneActive = droneLvl > 0;
     const droneDamage = droneActive
       ? Math.round((DRONE.baseDamage + laserDamage * DRONE.laserDamageFactor) * (1 + droneLvl * UPGRADES.drone.bonusPerLevel))
@@ -1681,13 +2549,21 @@
     return {
       ship,
       maxHull: Math.round(ship.hull * (1 + hullLvl * UPGRADES.hull.bonusPerLevel + platingPct)),
-      maxShield: Math.round(ship.shield * (1 + shieldLvl * UPGRADES.shield.bonusPerLevel)),
+      maxShield: Math.round((ship.shield + shieldFlat) * (1 + shieldLvl * UPGRADES.shield.bonusPerLevel)),
       speed: Math.round(ship.speed * (1 + engineLvl * UPGRADES.engine.bonusPerLevel)),
       boostCooldown: Math.max(3.4, WORLD.baseBoostCooldown - engineLvl * 0.45),
-      shieldRegenMult: 1 + shieldLvl * 0.16,
+      shieldRegenMult: (1 + shieldLvl * 0.16) * shieldRegenMult,
       laserDamage,
-      rocketDamage: Math.round(ship.rocketDamage * (1 + laserLvl * UPGRADES.laser.bonusPerLevel)),
-      fireInterval: WORLD.fireInterval / (1 + overclockPct),
+      rocketDamage: Math.round(
+        ship.rocketDamage * (1 + laserLvl * UPGRADES.laser.bonusPerLevel) * rocketDamageMult * ordnanceDamageMult
+      ),
+      rocketCount: rocketSalvo,
+      rocketCooldown,
+      laserRange: Math.round(WORLD.laserRange * rangeMult),
+      rocketRange: Math.round(WORLD.rocketRange * rangeMult),
+      lockRange: Math.round(WORLD.lockRange * rangeMult),
+      aimConeRange: Math.round(WORLD.aimConeRange * rangeMult),
+      fireInterval: (WORLD.fireInterval * weaponIntervalMult) / (1 + overclockPct),
       pickupMagnetRadius: Math.round(WORLD.pickupMagnetRadius * (1 + tractorPct)),
       magnetPullSpeed: Math.round(280 * (1 + tractorPct)),
       droneLevel: droneLvl,
@@ -1702,7 +2578,21 @@
       repairLevel: repairLvl,
       repairActive,
       repairRate,
+      autoRocketLevel: fireControlLvl,
+      autoRocketActive,
+      autoRocketDelay,
+      autoRocketCooldownMult,
+      reactiveLevel: reactiveLvl,
+      damageReduction,
+      ordnanceLevel: ordnanceLvl,
+      ordnanceDamageMult,
+      ordnanceCooldownMult,
       moduleSlots: ship.moduleSlots,
+      equipment: {
+        weapon: weaponDef ? weaponDef.id : null,
+        shield: shieldDef ? shieldDef.id : null,
+        rocket: rocketDef ? rocketDef.id : null
+      },
       modulePct: {
         laser: railPct,
         hull: platingPct,
@@ -1713,9 +2603,15 @@
   }
 
   NS.Config = {
+    FEATURES,
+    PILOT_NAME_MAX_LENGTH,
+    DEFAULT_PILOT_NAME,
+    sanitizePilotName,
     WORLD,
     SHIPS,
     SHIP_ORDER,
+    DEBUG_SHIP_ID,
+    ALL_SHIP_ORDER,
     DEFAULT_SHIP_ID,
     UPGRADES,
     UPGRADE_ORDER,
@@ -1731,6 +2627,15 @@
     MODULE_ORDER,
     getModuleBonus,
     resolveLoadout,
+    AETHERIUM,
+    EQUIPMENT_RARITIES,
+    EQUIPMENT_RARITY_ORDER,
+    EQUIPMENT_SLOTS,
+    EQUIPMENT_SLOT_ORDER,
+    EQUIPMENT,
+    EQUIPMENT_ORDER,
+    getEquipmentScrapValue,
+    resolveEquipmentLoadout,
     NPC_TYPES,
     NPC_ORDER,
     ORE_TYPES,
@@ -1744,10 +2649,14 @@
     ACHIEVEMENTS,
     ACHIEVEMENT_ORDER,
     DEFAULT_TITLE,
+    MYTHICAL_TITLES,
+    isMythicalTitle,
+    getTitleMeta,
     SECTORS,
     SECTOR_ORDER,
     getSector,
     getUpgradeCost,
+    getUpgradeCostInfo,
     getLevelInfo,
     computeShipStats
   };

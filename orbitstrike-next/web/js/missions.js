@@ -12,7 +12,12 @@
     overlord: Object.freeze(["Overlord", "Overlords"]),
     archon: Object.freeze(["Archon", "Archons"]),
     lancer: Object.freeze(["Lancer", "Lancers"]),
-    warden: Object.freeze(["Shard Warden", "Shard Wardens"])
+    pyre: Object.freeze(["Pyre", "Pyres"]),
+    warden: Object.freeze(["Shard Warden", "Shard Wardens"]),
+    sovereign: Object.freeze(["Forge Sovereign", "Forge Sovereigns"]),
+    wraith: Object.freeze(["Wraith", "Wraiths"]),
+    aegis: Object.freeze(["Aegis", "Aegis"]),
+    reaper: Object.freeze(["Void Reaper", "Void Reapers"])
   });
 
   const ORE_LABELS = Object.freeze({
@@ -186,6 +191,7 @@
     if (objective.type === "ore") {
       if (event.type !== "ore") return false;
       if (objective.ore && objective.ore !== event.ore) return false;
+      if (objective.sector && objective.sector !== event.sector) return false;
       return true;
     }
     if (objective.type === "cargo") return event.type === "cargo";
@@ -270,7 +276,8 @@
     }
     if (objective.type === "ore") {
       const labels = ORE_LABELS[objective.ore] || [objective.ore, objective.ore];
-      return `Collect ${count} ${count === 1 ? labels[0] : labels[1]}`;
+      const where = objective.sector ? ` in ${objective.sector}` : "";
+      return `Collect ${count} ${count === 1 ? labels[0] : labels[1]}${where}`;
     }
     if (objective.type === "cargo") {
       return `Recover ${count} cargo ${count === 1 ? "crate" : "crates"}`;
@@ -287,6 +294,7 @@
     if (!rewards) return parts;
     if (rewards.credits) parts.push({ kind: "credits", text: `+${formatNum(rewards.credits)} CR` });
     if (rewards.xp) parts.push({ kind: "xp", text: `+${formatNum(rewards.xp)} XP` });
+    if (rewards.aetherium) parts.push({ kind: "aetherium", text: `+${formatNum(rewards.aetherium)} AE` });
     if (rewards.ammo && C.AMMO_TYPES[rewards.ammo.id]) {
       parts.push({
         kind: "ammo",

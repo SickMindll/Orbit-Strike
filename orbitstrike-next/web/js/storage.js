@@ -7,8 +7,9 @@
   const Achievements = NS.Achievements;
 
   const SAVE_KEY = "orbitstrike_save_v1";
-  const SAVE_VERSION = 8;
+  const SAVE_VERSION = 11;
   const MAX_MODULES = 60;
+  const MAX_EQUIPMENT = 60;
 
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
@@ -28,7 +29,18 @@
   }
 
   function defaultUpgrades() {
-    return { laser: 0, shield: 0, hull: 0, engine: 0, drone: 0, salvage: 0, repair: 0 };
+    return {
+      laser: 0,
+      shield: 0,
+      hull: 0,
+      engine: 0,
+      drone: 0,
+      salvage: 0,
+      repair: 0,
+      firecontrol: 0,
+      reactive: 0,
+      ordnance: 0
+    };
   }
 
   function defaultAmmo() {
@@ -43,7 +55,7 @@
 
   function defaultLoadouts() {
     const out = {};
-    for (const id of C.SHIP_ORDER) {
+    for (const id of C.ALL_SHIP_ORDER) {
       const slots = Math.max(0, C.SHIPS[id].moduleSlots || 0);
       out[id] = new Array(slots).fill(null);
     }
@@ -66,7 +78,9 @@
         }
         used.add(uid);
         if (uid >= nextUid) nextUid = uid + 1;
-        items.push({ uid, id: raw.id, rarity: raw.rarity });
+        const item = { uid, id: raw.id, rarity: raw.rarity };
+        if (raw.locked === true) item.locked = true;
+        items.push(item);
       }
     }
     return { items, nextUid };
@@ -78,13 +92,68 @@
     const out = defaultLoadouts();
     const src =
       rawLoadouts && typeof rawLoadouts === "object" && !Array.isArray(rawLoadouts) ? rawLoadouts : {};
-    for (const shipId of C.SHIP_ORDER) {
+    for (const shipId of C.ALL_SHIP_ORDER) {
       const row = Array.isArray(src[shipId]) ? src[shipId] : [];
       const slots = out[shipId].length;
       for (let i = 0; i < slots; i++) {
         const uid = Math.floor(Number(row[i]));
         if (Number.isFinite(uid) && uid >= 1 && byUid.has(uid) && !used.has(uid)) {
           out[shipId][i] = uid;
+          used.add(uid);
+        }
+      }
+    }
+    return out;
+  }
+
+  function defaultEquipmentLoadouts() {
+    const out = {};
+    for (const id of C.ALL_SHIP_ORDER) {
+      out[id] = { weapon: null, shield: null, rocket: null };
+    }
+    return out;
+  }
+
+  function normalizeEquipmentInventory(rawList, rawNextUid) {
+    const items = [];
+    const used = new Set();
+    let nextUid = Math.max(1, Math.floor(safeNumber(rawNextUid, 1, 1, 999999999)));
+    if (Array.isArray(rawList)) {
+      for (const raw of rawList) {
+        if (items.length >= MAX_EQUIPMENT) break;
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+        if (!C.EQUIPMENT[raw.id]) continue;
+        let uid = Math.floor(Number(raw.uid));
+        if (!Number.isFinite(uid) || uid < 1 || used.has(uid)) {
+          uid = nextUid;
+          while (used.has(uid)) uid += 1;
+        }
+        used.add(uid);
+        if (uid >= nextUid) nextUid = uid + 1;
+        const item = { uid, id: raw.id };
+        if (raw.locked === true) item.locked = true;
+        items.push(item);
+      }
+    }
+    return { items, nextUid };
+  }
+
+  function normalizeEquipmentLoadouts(rawLoadouts, inventory) {
+    const byUid = new Map(inventory.map((item) => [item.uid, item]));
+    const used = new Set();
+    const out = defaultEquipmentLoadouts();
+    const src =
+      rawLoadouts && typeof rawLoadouts === "object" && !Array.isArray(rawLoadouts) ? rawLoadouts : {};
+    for (const shipId of C.ALL_SHIP_ORDER) {
+      const row =
+        src[shipId] && typeof src[shipId] === "object" && !Array.isArray(src[shipId]) ? src[shipId] : {};
+      for (const slot of C.EQUIPMENT_SLOT_ORDER) {
+        const uid = Math.floor(Number(row[slot]));
+        if (!Number.isFinite(uid) || uid < 1 || used.has(uid)) continue;
+        const item = byUid.get(uid);
+        const def = item && C.EQUIPMENT[item.id];
+        if (item && def && def.slot === slot) {
+          out[shipId][slot] = uid;
           used.add(uid);
         }
       }
@@ -99,8 +168,10 @@
       savedAt: Date.now(),
       sectorId: C.WORLD.defaultSectorId,
       credits: C.WORLD.startingCredits,
+      aetherium: 0,
       xp: 0,
       kills: 0,
+      pilotName: C.DEFAULT_PILOT_NAME,
       activeShipId: C.DEFAULT_SHIP_ID,
       ownedShipIds: [C.DEFAULT_SHIP_ID],
       activeAmmoId: C.DEFAULT_AMMO_ID,
@@ -110,6 +181,9 @@
       modules: [],
       moduleLoadouts: defaultLoadouts(),
       nextModuleUid: 1,
+      equipment: [],
+      equipmentLoadouts: defaultEquipmentLoadouts(),
+      nextEquipmentUid: 1,
       missions: Missions.defaultState(),
       stats: Achievements.defaultStats(),
       achievements: Achievements.defaultState(),
@@ -122,6 +196,7 @@
       droneMode: "combat",
       settings: {
         audio: true,
+        audioVolume: 100,
         haptics: true,
         joystickSize: C.CONTROL_SETTINGS.defaultJoystickSize,
         leftHanded: false
@@ -131,7 +206,7 @@
 
   function normalizeSave(raw) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-    // Seamlessly migrate v1–v7 saves to v8 (adds Phantom/missing ship loadouts, drone records); refuse unknown/future versions.
+    // Seamlessly migrate v1–v10 saves to v11 (v9 adds equipment arsenal, Aetherium and ship loadouts; v10 adds lifetime Aetherium earned; v11 adds pilot callsign); refuse unknown/future versions.
     if (
       raw.version !== 1 &&
       raw.version !== 2 &&
@@ -140,6 +215,9 @@
       raw.version !== 5 &&
       raw.version !== 6 &&
       raw.version !== 7 &&
+      raw.version !== 8 &&
+      raw.version !== 9 &&
+      raw.version !== 10 &&
       raw.version !== SAVE_VERSION
     ) {
       return { incompatibleVersion: raw.version };
@@ -196,8 +274,11 @@
 
     const moduleInv = normalizeModuleInventory(raw.modules, raw.nextModuleUid);
     const moduleLoadouts = normalizeModuleLoadouts(raw.moduleLoadouts, moduleInv.items);
+    const equipmentInv = normalizeEquipmentInventory(raw.equipment, raw.nextEquipmentUid);
+    const equipmentLoadouts = normalizeEquipmentLoadouts(raw.equipmentLoadouts, equipmentInv.items);
     const activeModules = C.resolveLoadout(moduleLoadouts, activeShipId, moduleInv.items);
-    const stats = C.computeShipStats(activeShipId, upgrades, activeModules);
+    const activeEquipment = C.resolveEquipmentLoadout(equipmentLoadouts, activeShipId, equipmentInv.items);
+    const stats = C.computeShipStats(activeShipId, upgrades, activeModules, activeEquipment);
     const playerIn = raw.player && typeof raw.player === "object" ? raw.player : {};
     const settingsIn = raw.settings && typeof raw.settings === "object" ? raw.settings : {};
 
@@ -208,6 +289,7 @@
           ? "repair"
           : "combat";
     const credits = Math.floor(safeNumber(raw.credits, base.credits, 0, 999999999));
+    const aetherium = Math.floor(safeNumber(raw.aetherium, 0, 0, 999999999));
     const xp = Math.floor(safeNumber(raw.xp, 0, 0, 999999999));
     const kills = Math.floor(safeNumber(raw.kills, 0, 0, 999999999));
     const missions = Missions.normalize(raw.missions);
@@ -215,6 +297,10 @@
     let playerStats;
     if (raw.stats && typeof raw.stats === "object" && !Array.isArray(raw.stats)) {
       playerStats = Achievements.normalizeStats(raw.stats);
+      // v9 saves tracked Aetherium balance but not lifetime earnings; seed from the current balance.
+      if (raw.version === 9 && !Object.prototype.hasOwnProperty.call(raw.stats, "aetheriumEarned")) {
+        playerStats.aetheriumEarned = Math.min(999999999999, aetherium);
+      }
     } else {
       // v1–v4 saves predate the profile: seed lifetime counters from what the save already knows.
       const seeded = Achievements.defaultStats();
@@ -234,8 +320,10 @@
       savedAt: safeNumber(raw.savedAt, base.savedAt, 0, Number.MAX_SAFE_INTEGER),
       sectorId,
       credits,
+      aetherium,
       xp,
       kills,
+      pilotName: C.sanitizePilotName(raw.pilotName),
       activeShipId,
       ownedShipIds: uniqueOwned,
       activeAmmoId,
@@ -245,6 +333,9 @@
       modules: moduleInv.items,
       moduleLoadouts,
       nextModuleUid: moduleInv.nextUid,
+      equipment: equipmentInv.items,
+      equipmentLoadouts,
+      nextEquipmentUid: equipmentInv.nextUid,
       missions,
       stats: playerStats,
       achievements: Achievements.normalizeState(raw.achievements),
@@ -257,6 +348,7 @@
       droneMode,
       settings: {
         audio: settingsIn.audio !== false,
+        audioVolume: Math.round(safeNumber(settingsIn.audioVolume, 100, 0, 100)),
         haptics: settingsIn.haptics !== false,
         joystickSize: C.CONTROL_SETTINGS.joystickSizes.includes(settingsIn.joystickSize)
           ? settingsIn.joystickSize
@@ -318,6 +410,8 @@
     try {
       const moduleInv = normalizeModuleInventory(payload.modules, payload.nextModuleUid);
       const moduleLoadouts = normalizeModuleLoadouts(payload.moduleLoadouts, moduleInv.items);
+      const equipmentInv = normalizeEquipmentInventory(payload.equipment, payload.nextEquipmentUid);
+      const equipmentLoadouts = normalizeEquipmentLoadouts(payload.equipmentLoadouts, equipmentInv.items);
       const upg = payload.upgrades || {};
       const hasDrone = Math.floor(Number(upg.drone) || 0) >= 1;
       const droneMode =
@@ -356,8 +450,10 @@
         savedAt: Date.now(),
         sectorId: payload.sectorId || C.WORLD.defaultSectorId,
         credits: Math.max(0, Math.floor(payload.credits)),
+        aetherium: Math.max(0, Math.floor(payload.aetherium || 0)),
         xp: Math.max(0, Math.floor(payload.xp)),
         kills: Math.max(0, Math.floor(payload.kills)),
+        pilotName: C.sanitizePilotName(payload.pilotName),
         activeShipId: payload.activeShipId,
         ownedShipIds: payload.ownedShipIds.slice(),
         activeAmmoId,
@@ -367,6 +463,9 @@
         modules: moduleInv.items,
         moduleLoadouts,
         nextModuleUid: moduleInv.nextUid,
+        equipment: equipmentInv.items,
+        equipmentLoadouts,
+        nextEquipmentUid: equipmentInv.nextUid,
         missions: Missions.normalize(payload.missions),
         stats: Achievements.normalizeStats(payload.stats),
         achievements: Achievements.normalizeState(payload.achievements),
@@ -379,6 +478,7 @@
         droneMode,
         settings: {
           audio: !!payload.settings.audio,
+          audioVolume: Math.round(safeNumber(payload.settings.audioVolume, 100, 0, 100)),
           haptics: !!payload.settings.haptics,
           joystickSize: C.CONTROL_SETTINGS.joystickSizes.includes(payload.settings.joystickSize)
             ? payload.settings.joystickSize

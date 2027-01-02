@@ -50,6 +50,7 @@
       missionsClaimed: 0,
       creditsEarned: 0,
       xpEarned: 0,
+      aetheriumEarned: 0,
       playSeconds: 0,
       riftBestScore: 0,
       riftBestWave: 0,
@@ -72,6 +73,7 @@
     out.missionsClaimed = safeInt(src.missionsClaimed, 0, 0, 999999999);
     out.creditsEarned = safeInt(src.creditsEarned, 0, 0, 999999999999);
     out.xpEarned = safeInt(src.xpEarned, 0, 0, 999999999999);
+    out.aetheriumEarned = safeInt(src.aetheriumEarned, 0, 0, 999999999999);
     out.riftBestScore = safeInt(src.riftBestScore, 0, 0, 999999999);
     out.riftBestWave = safeInt(src.riftBestWave, 0, 0, 999999999);
     out.riftRuns = safeInt(src.riftRuns, 0, 0, 999999999);
@@ -190,12 +192,14 @@
     stats.riftRuns = safeInt((stats.riftRuns || 0) + 1, 0, 0, 999999999);
   }
 
-  function recordEarned(stats, credits, xp) {
+  function recordEarned(stats, credits, xp, aetherium) {
     if (!stats) return;
     const cr = Math.max(0, Math.floor(Number(credits) || 0));
     const x = Math.max(0, Math.floor(Number(xp) || 0));
+    const ae = Math.max(0, Math.floor(Number(aetherium) || 0));
     stats.creditsEarned = Math.min(999999999999, (stats.creditsEarned || 0) + cr);
     stats.xpEarned = Math.min(999999999999, (stats.xpEarned || 0) + x);
+    stats.aetheriumEarned = Math.min(999999999999, (stats.aetheriumEarned || 0) + ae);
   }
 
   function addPlaySeconds(stats, seconds) {
@@ -219,6 +223,7 @@
   function getTitles(state) {
     const claimed = new Set((state && state.claimedIds) || []);
     const selected = state && typeof state.selectedTitle === "string" ? state.selectedTitle : C.DEFAULT_TITLE;
+    const defaultMeta = C.getTitleMeta(C.DEFAULT_TITLE);
     const list = [
       {
         id: "default",
@@ -229,12 +234,16 @@
         achievementId: null,
         achievementName: "Enlistment",
         requirement: "Default pilot title",
-        accent: "#38e2ff"
+        accent: defaultMeta.mythical ? defaultMeta.color : "#38e2ff",
+        mythical: defaultMeta.mythical,
+        rarity: defaultMeta.rarity,
+        glow: defaultMeta.glow
       }
     ];
     for (const id of C.ACHIEVEMENT_ORDER) {
       const def = C.ACHIEVEMENTS[id];
       if (!def.reward.title) continue;
+      const meta = C.getTitleMeta(def.reward.title);
       list.push({
         id: def.id,
         title: def.reward.title,
@@ -244,7 +253,10 @@
         achievementId: def.id,
         achievementName: def.name,
         requirement: `Claim ${def.name}`,
-        accent: def.accent
+        accent: meta.mythical ? meta.color : def.accent,
+        mythical: meta.mythical,
+        rarity: meta.rarity,
+        glow: meta.glow
       });
     }
     return list;
@@ -307,7 +319,12 @@
       archonKills: safeInt(killsByType.archon, 0, 0, 999999999),
       overlordKills: safeInt(killsByType.overlord, 0, 0, 999999999),
       lancerKills: safeInt(killsByType.lancer, 0, 0, 999999999),
+      pyreKills: safeInt(killsByType.pyre, 0, 0, 999999999),
+      wraithKills: safeInt(killsByType.wraith, 0, 0, 999999999),
+      aegisKills: safeInt(killsByType.aegis, 0, 0, 999999999),
       wardenKills: safeInt(killsByType.warden, 0, 0, 999999999),
+      sovereignKills: safeInt(killsByType.sovereign, 0, 0, 999999999),
+      reaperKills: safeInt(killsByType.reaper, 0, 0, 999999999),
       rocketsFired: safeInt(st.rocketsFired, 0, 0, 999999999),
       ore: safeInt(st.ore, 0, 0, 999999999),
       solarite: safeInt(oreByType.solarite, 0, 0, 999999999),
@@ -316,6 +333,8 @@
       sectorsVisited: C.SECTOR_ORDER.filter((id) => sectors.includes(id)).length,
       a3Visited: sectors.includes("A-3") ? 1 : 0,
       a4Visited: sectors.includes("A-4") ? 1 : 0,
+      a5Visited: sectors.includes("A-5") ? 1 : 0,
+      a6Visited: sectors.includes("A-6") ? 1 : 0,
       missionsClaimed: safeInt(st.missionsClaimed, 0, 0, 999999999),
       riftBestScore: safeInt(st.riftBestScore, 0, 0, 999999999),
       riftBestWave: safeInt(st.riftBestWave, 0, 0, 999999999),
@@ -459,6 +478,7 @@
     if (!rewards) return parts;
     if (rewards.credits) parts.push({ kind: "credits", text: `+${formatNum(rewards.credits)} CR` });
     if (rewards.xp) parts.push({ kind: "xp", text: `+${formatNum(rewards.xp)} XP` });
+    if (rewards.aetherium) parts.push({ kind: "aetherium", text: `+${formatNum(rewards.aetherium)} AE` });
     if (rewards.ammo && C.AMMO_TYPES[rewards.ammo.id]) {
       parts.push({
         kind: "ammo",

@@ -3,27 +3,34 @@
 
   const NS = (global.OrbitStrike = global.OrbitStrike || {});
 
+  const BASE_MASTER_GAIN = 0.28;
+
   class SoundEngine {
     constructor() {
       this.ctx = null;
       this.master = null;
       this.noiseBuffer = null;
       this.enabled = true;
+      this.volume = 1.0;
       this.suspended = false;
       this.lastLaserAt = 0;
       this.lastDroneLaserAt = 0;
       this.lastEnemyLaserAt = 0;
     }
 
+    effectiveGain() {
+      return this.enabled ? BASE_MASTER_GAIN * this.volume : 0.0;
+    }
+
     ensureContext() {
-      if (!this.enabled || this.suspended) return null;
+      if (!this.enabled || this.volume <= 0 || this.suspended) return null;
       if (!this.ctx) {
         const AudioCtx = global.AudioContext || global.webkitAudioContext;
         if (!AudioCtx) return null;
         try {
           this.ctx = new AudioCtx();
           this.master = this.ctx.createGain();
-          this.master.gain.value = 0.28;
+          this.master.gain.value = this.effectiveGain();
           this.master.connect(this.ctx.destination);
           this.buildNoiseBuffer();
         } catch (_err) {
@@ -44,8 +51,22 @@
     setEnabled(flag) {
       this.enabled = !!flag;
       if (this.master && this.ctx) {
-        this.master.gain.setTargetAtTime(this.enabled ? 0.28 : 0.0, this.ctx.currentTime, 0.02);
+        this.master.gain.setTargetAtTime(this.effectiveGain(), this.ctx.currentTime, 0.02);
       }
+    }
+
+    setVolume(percent) {
+      const n = Number(percent);
+      const clamped = Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 100;
+      this.volume = clamped / 100;
+      if (this.master && this.ctx) {
+        this.master.gain.setTargetAtTime(this.effectiveGain(), this.ctx.currentTime, 0.02);
+      }
+      return Math.round(clamped);
+    }
+
+    getVolume() {
+      return Math.round(this.volume * 100);
     }
 
     pause() {
@@ -291,6 +312,10 @@
         this.tone("triangle", 880, 1320, 0.1, 0.12, 0);
         this.noiseBurst(0.2, 3200, 0.08, "highpass");
         this.tone("triangle", 1175, 660, 0.18, 0.11, 0.14);
+      } else if (type === "flare") {
+        this.noiseBurst(0.26, 2400, 0.1, "bandpass");
+        this.tone("sawtooth", 340, 180, 0.28, 0.1, 0.02);
+        this.tone("triangle", 1180, 520, 0.22, 0.1, 0.18);
       } else {
         this.noiseBurst(0.4, 520, 0.16, "lowpass");
         this.tone("sawtooth", 180, 110, 0.4, 0.14, 0.04);

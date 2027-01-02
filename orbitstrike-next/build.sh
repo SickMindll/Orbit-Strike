@@ -7,7 +7,7 @@ BUILD_DIR="$PROJECT_DIR/build"
 DIST_DIR="$PROJECT_DIR/dist"
 KEYSTORE_DIR="$PROJECT_DIR/.keystore"
 KEYSTORE="$KEYSTORE_DIR/debug.keystore"
-APP_VERSION="2.8.6"
+APP_VERSION="2.23.0"
 OUT_APK="$DIST_DIR/OrbitStrike-v${APP_VERSION}.apk"
 
 if [ ! -f "$SDK_JAR" ]; then

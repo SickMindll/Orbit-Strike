@@ -14,10 +14,15 @@
     <!-- Title Screen Overlay (floats over live animated space canvas) -->
     <section id="titleOverlay" class="overlay-screen" aria-label="OrbitStrike title screen">
       <div class="title-card">
-        <div class="title-eyebrow">ORBIT COMMAND · SECTORS A-1 – A-4</div>
+        <div class="title-eyebrow">ORBIT COMMAND · SECTORS A-1 – A-6</div>
         <h1 class="title-logo">ORBIT<span>STRIKE</span></h1>
         <p class="title-sub">Deep-space combat, jump gates &amp; fleet progression</p>
         <div id="titleSaveChip" class="save-chip hidden"></div>
+        <div class="title-pilot-row">
+          <label class="title-pilot-caption" for="pilotNameInput">PILOT NAME</label>
+          <input id="pilotNameInput" class="title-pilot-input" type="text" maxlength="16" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="PILOT" aria-label="Pilot name shown under your ship">
+          <span class="title-pilot-hint">Shown under your ship in flight</span>
+        </div>
         <div class="title-actions">
           <button id="launchBtn" class="btn-primary" type="button">LAUNCH</button>
           <button id="titleSettingsBtn" class="btn-ghost" type="button">SETTINGS</button>
@@ -28,7 +33,7 @@
           <span>Pause menu: RIFT TRIALS endless survival · local best scores saved</span>
         </div>
       </div>
-      <div class="title-version">v2.8.6 · OFFLINE</div>
+      <div class="title-version">v2.23.0 · OFFLINE</div>
     </section>
 
     <!-- In-Game HUD -->
@@ -56,6 +61,7 @@
           </div>
           <div class="economy-row">
             <span class="econ-item credits"><i class="dot-gold"></i><strong id="creditsText">1,500</strong></span>
+            <span class="econ-item aetherium"><i class="dot-aether"></i><strong id="aetheriumText">0</strong><span>AE</span></span>
             <span class="econ-item level"><strong id="levelText">LVL 1</strong><span id="rankText">Cadet</span></span>
             <span id="coordsText" class="econ-coords">2400:2400</span>
           </div>
@@ -206,11 +212,17 @@
             <button id="tabUpgrades" class="tab-btn" type="button" role="tab" aria-selected="false">UPGRADES</button>
             <button id="tabAmmo" class="tab-btn" type="button" role="tab" aria-selected="false">AMMO</button>
             <button id="tabModules" class="tab-btn" type="button" role="tab" aria-selected="false">MODULES</button>
+            <button id="tabShop" class="tab-btn" type="button" role="tab" aria-selected="false">SHOP</button>
           </div>
           <div class="hangar-balance">
             <i class="dot-gold"></i>
             <strong id="hangarCredits">1,500</strong>
             <span>CR</span>
+          </div>
+          <div class="hangar-balance aetherium-balance">
+            <i class="dot-aether"></i>
+            <strong id="hangarAetherium">0</strong>
+            <span>AE</span>
           </div>
           <button id="closeHangarBtn" class="hud-btn close-btn" type="button">CLOSE</button>
         </header>
@@ -220,6 +232,7 @@
           <div id="hangarUpgradesView" class="upgrades-grid hidden"></div>
           <div id="hangarAmmoView" class="upgrades-grid hidden"></div>
           <div id="hangarModulesView" class="module-hangar hidden"></div>
+          <div id="hangarShopView" class="module-hangar hidden"></div>
         </div>
       </div>
     </div>
@@ -234,7 +247,7 @@
           </div>
           <div id="missionsTabs" class="hangar-tabs mission-tabs" role="tablist"></div>
           <div class="hangar-balance mission-balance" title="Contracts claimed">
-            <strong id="missionsTotal">0/20</strong>
+            <strong id="missionsTotal">0/30</strong>
             <span>DONE</span>
           </div>
           <button id="closeMissionsBtn" class="hud-btn close-btn" type="button">CLOSE</button>
@@ -260,7 +273,7 @@
             <button class="tab-btn profile-tab" type="button" role="tab" data-profile-tab="titles" aria-selected="false">TITLES</button>
           </div>
           <div class="hangar-balance profile-balance" title="Achievements claimed">
-            <strong id="profileTotal">0/35</strong>
+            <strong id="profileTotal">0/43</strong>
             <span>AWARDS</span>
           </div>
           <button id="closeProfileBtn" class="hud-btn close-btn" type="button">CLOSE</button>
@@ -320,6 +333,18 @@
                 <span>Laser fire, engines, pickups and interface alerts</span>
               </div>
               <button id="settingsAudioBtn" class="settings-toggle" type="button" aria-pressed="true">ON</button>
+            </div>
+            <div id="settingsVolumeRow" class="settings-row settings-row-volume">
+              <div class="settings-copy">
+                <strong>VOLUME</strong>
+                <span>Master level for all sound effects</span>
+              </div>
+              <div class="settings-volume-control">
+                <button id="settingsVolDownBtn" class="settings-step-btn" type="button" aria-label="Decrease volume">−</button>
+                <input id="settingsVolumeSlider" class="settings-slider" type="range" min="0" max="100" step="5" value="100" aria-label="Game audio volume">
+                <button id="settingsVolUpBtn" class="settings-step-btn" type="button" aria-label="Increase volume">+</button>
+                <span id="settingsVolumeValue" class="settings-volume-value">100%</span>
+              </div>
             </div>
           </section>
           <section class="settings-group" aria-labelledby="settingsControlsGroup">

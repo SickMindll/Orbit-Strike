@@ -42,10 +42,12 @@
       const s = loaded.data;
 
       const loadedModules = Array.isArray(s.modules)
-        ? s.modules.map((m) => ({ uid: m.uid, id: m.id, rarity: m.rarity }))
+        ? s.modules.map((m) => (m.locked === true
+          ? { uid: m.uid, id: m.id, rarity: m.rarity, locked: true }
+          : { uid: m.uid, id: m.id, rarity: m.rarity }))
         : [];
       const loadedLoadouts = {};
-      for (const sid of C.SHIP_ORDER) {
+      for (const sid of C.ALL_SHIP_ORDER) {
         const slots = Math.max(0, C.SHIPS[sid].moduleSlots || 0);
         const srcRow = s.moduleLoadouts && Array.isArray(s.moduleLoadouts[sid]) ? s.moduleLoadouts[sid] : [];
         loadedLoadouts[sid] = Array.from({ length: slots }, (_, i) => (srcRow[i] != null ? srcRow[i] : null));
@@ -55,15 +57,42 @@
         Math.floor(Number(s.nextModuleUid) || 1),
         ...loadedModules.map((m) => (Number(m.uid) || 0) + 1)
       );
+      const loadedEquipment = Array.isArray(s.equipment)
+        ? s.equipment.map((m) => (m.locked === true
+          ? { uid: m.uid, id: m.id, locked: true }
+          : { uid: m.uid, id: m.id }))
+        : [];
+      const loadedEquipmentLoadouts = {};
+      for (const sid of C.ALL_SHIP_ORDER) {
+        const src = s.equipmentLoadouts && typeof s.equipmentLoadouts[sid] === "object" && s.equipmentLoadouts[sid]
+          ? s.equipmentLoadouts[sid]
+          : {};
+        loadedEquipmentLoadouts[sid] = {
+          weapon: src.weapon != null ? src.weapon : null,
+          shield: src.shield != null ? src.shield : null,
+          rocket: src.rocket != null ? src.rocket : null
+        };
+      }
+      const startingEquipment = C.resolveEquipmentLoadout(
+        loadedEquipmentLoadouts,
+        s.activeShipId,
+        loadedEquipment
+      );
+      const loadedNextEquipmentUid = Math.max(
+        Math.floor(Number(s.nextEquipmentUid) || 1),
+        ...loadedEquipment.map((m) => (Number(m.uid) || 0) + 1)
+      );
 
       this.state = {
         mode: "title", // "title" | "playing"
         paused: false,
         time: 0,
         sectorId: s.sectorId || C.WORLD.defaultSectorId,
+        pilotName: C.sanitizePilotName(s.pilotName),
         camX: C.WORLD.baseX - this.viewW / (C.WORLD.cameraZoom || 1) / 2,
         camY: C.WORLD.baseY - this.viewH / (C.WORLD.cameraZoom || 1) / 2,
         credits: s.credits,
+        aetherium: s.aetherium || 0,
         xp: s.xp,
         kills: s.kills,
         level: C.getLevelInfo(s.xp).level,
@@ -77,18 +106,24 @@
         modules: loadedModules,
         moduleLoadouts: loadedLoadouts,
         nextModuleUid: loadedNextModuleUid,
+        equipment: loadedEquipment,
+        equipmentLoadouts: loadedEquipmentLoadouts,
+        nextEquipmentUid: loadedNextEquipmentUid,
         missions: Missions.normalize(s.missions),
         career: Achievements.normalizeStats(s.stats),
         achievements: Achievements.normalizeState(s.achievements),
         settings: {
           audio: s.settings.audio !== false,
+          audioVolume: Number.isFinite(Number(s.settings.audioVolume))
+            ? Math.round(clamp(Number(s.settings.audioVolume), 0, 100))
+            : 100,
           haptics: s.settings.haptics !== false,
           joystickSize: C.CONTROL_SETTINGS.joystickSizes.includes(s.settings.joystickSize)
             ? s.settings.joystickSize
             : C.CONTROL_SETTINGS.defaultJoystickSize,
           leftHanded: s.settings.leftHanded === true
         },
-        stats: C.computeShipStats(s.activeShipId, s.upgrades, startingModules),
+        stats: C.computeShipStats(s.activeShipId, s.upgrades, startingModules, startingEquipment),
         player: {
           x: s.player.x,
           y: s.player.y,
@@ -109,6 +144,7 @@
           cleared: 0,
           waveTotal: 0,
           bossWave: false,
+          bossTypeId: null,
           phase: "idle",
           intermission: 0,
           score: 0,
@@ -160,6 +196,7 @@
         boostTimer: 0,
         boostCooldown: 0,
         rocketCooldown: 0,
+        autoRocketTimer: 0,
         rsbCooldown: 0,
         invulnTimer: 0,
         respawnTimer: 0,
@@ -180,6 +217,11 @@
         vitalWarn: { hullClock: 0, shieldClock: 0 }
       };
 
+      Audio.setVolume(
+        Number.isFinite(Number(this.state.settings.audioVolume))
+          ? this.state.settings.audioVolume
+          : 100
+      );
       Audio.setEnabled(this.state.settings.audio);
       Achievements.markSector(this.state.career, this.state.sectorId);
       Achievements.syncAnnounced(this.state.achievements, this.getAchievementEntries());
@@ -306,6 +348,50 @@
       });
     }
 
+    spawnFlareStrike(sector, p) {
+      const s = this.state;
+      if (!s || !p || s.hazards.length >= 96) return;
+      const def = C.HAZARDS.flare;
+      const ang = rand(0, Math.PI * 2);
+      const radius = rand(55, 310);
+      const x = clamp(p.x + Math.cos(ang) * radius, 90, C.WORLD.width - 90);
+      const y = clamp(p.y + Math.sin(ang) * radius, 90, C.WORLD.height - 90);
+      if (sector.hasBase && dist(x, y, C.WORLD.baseX, C.WORLD.baseY) < C.WORLD.safeRadius + 30) return;
+      s.hazards.push({
+        kind: "flare",
+        x,
+        y,
+        radius: rand(64, 82),
+        life: 1.05,
+        maxLife: 1.05,
+        color: def.color,
+        accent: def.accent
+      });
+      this.emitParticles(x, y, 4, def.color, 10, 36, 0.45, 2.2);
+    }
+
+    spawnVoidWell(sector, p) {
+      const s = this.state;
+      if (!s || !p || s.hazards.length >= 96) return;
+      const def = C.HAZARDS.void;
+      const ang = rand(0, Math.PI * 2);
+      const radius = rand(60, 300);
+      const x = clamp(p.x + Math.cos(ang) * radius, 90, C.WORLD.width - 90);
+      const y = clamp(p.y + Math.sin(ang) * radius, 90, C.WORLD.height - 90);
+      if (sector.hasBase && dist(x, y, C.WORLD.baseX, C.WORLD.baseY) < C.WORLD.safeRadius + 30) return;
+      s.hazards.push({
+        kind: "void",
+        x,
+        y,
+        radius: rand(64, 82),
+        life: 1.1,
+        maxLife: 1.1,
+        color: def.color,
+        accent: def.accent
+      });
+      this.emitParticles(x, y, 4, def.color, 10, 36, 0.45, 2.2);
+    }
+
     spawnShardBurst(sector, p) {
       const s = this.state;
       if (!s || !p || s.hazards.length >= 88) return;
@@ -369,6 +455,44 @@
             this.damagePlayer(Math.max(1, Math.round(def.damage * rand(0.9, 1.2))));
           }
         }
+      } else if (h.kind === "flare") {
+        const def = C.HAZARDS.flare;
+        const radius = Math.max(24, h.radius || 70);
+        this.emitShockwave(h.x, h.y, radius * 0.45, radius * 1.9, h.color, 0.55);
+        this.emitParticles(h.x, h.y, 22, h.accent, 60, 300, 0.65, 3.4);
+        this.emitParticles(h.x, h.y, 10, h.color, 40, 200, 0.5, 3.0);
+        this.haptic(26);
+        if (!p.dead && !s.inSafeZone && s.invulnTimer <= 0) {
+          if (dist(p.x, p.y, h.x, h.y) <= radius + s.stats.ship.radius * 0.45) {
+            s.boostTimer = 0;
+            s.boostCooldown = Math.max(s.boostCooldown, 2.4);
+            this.emitFloater(p.x, p.y - 30, "SYSTEM OVERHEAT", h.color);
+            this.damagePlayer(Math.max(1, Math.round(def.damage * rand(0.95, 1.2))));
+          }
+        }
+        for (const e of s.enemies.slice()) {
+          if (dist(e.x, e.y, h.x, h.y) <= radius * 0.9 + e.type.radius) {
+            this.applyDamageToEnemy(e, 18, false, h.color, "hazard");
+          }
+        }
+      } else if (h.kind === "void") {
+        const def = C.HAZARDS.void;
+        const radius = Math.max(28, h.radius || 70);
+        this.emitShockwave(h.x, h.y, radius * 0.45, radius * 1.9, h.color, 0.55);
+        this.emitParticles(h.x, h.y, 22, h.accent, 60, 300, 0.65, 3.4);
+        this.emitParticles(h.x, h.y, 10, h.color, 40, 200, 0.5, 3.0);
+        this.haptic(24);
+        if (!p.dead && !s.inSafeZone && s.invulnTimer <= 0) {
+          if (dist(p.x, p.y, h.x, h.y) <= radius + s.stats.ship.radius * 0.45) {
+            this.emitFloater(p.x, p.y - 30, "GRAVITY CRUSH", h.color);
+            this.damagePlayer(Math.max(1, Math.round(def.damage * rand(0.95, 1.2))));
+          }
+        }
+        for (const e of s.enemies.slice()) {
+          if (dist(e.x, e.y, h.x, h.y) <= radius * 0.9 + e.type.radius) {
+            this.applyDamageToEnemy(e, 20, false, h.color, "hazard");
+          }
+        }
       }
     }
 
@@ -401,6 +525,29 @@
           }
         } else if (h.kind === "ion") {
           h.life -= dt;
+          if (h.life <= 0) {
+            s.hazards.splice(i, 1);
+            this.impactHazard(h);
+          }
+        } else if (h.kind === "flare") {
+          h.life -= dt;
+          if (h.life <= 0) {
+            s.hazards.splice(i, 1);
+            this.impactHazard(h);
+          }
+        } else if (h.kind === "void") {
+          h.life -= dt;
+          if (!p.dead && !s.inSafeZone && s.invulnTimer <= 0) {
+            const dx = h.x - p.x;
+            const dy = h.y - p.y;
+            const d = Math.hypot(dx, dy);
+            const pullR = (h.radius || 70) * 3.2;
+            if (d > 1 && d < pullR) {
+              const force = (1 - d / pullR) * 210 * dt;
+              p.x = clamp(p.x + (dx / d) * force, C.WORLD.edgePadding, C.WORLD.width - C.WORLD.edgePadding);
+              p.y = clamp(p.y + (dy / d) * force, C.WORLD.edgePadding, C.WORLD.height - C.WORLD.edgePadding);
+            }
+          }
           if (h.life <= 0) {
             s.hazards.splice(i, 1);
             this.impactHazard(h);
@@ -497,6 +644,12 @@
           } else if (hz.type === "shard") {
             hz.tick = rand(0.9, 1.25);
             this.spawnShardBurst(sector, p);
+          } else if (hz.type === "flare") {
+            hz.tick = rand(0.72, 1.0);
+            this.spawnFlareStrike(sector, p);
+          } else if (hz.type === "void") {
+            hz.tick = rand(0.78, 1.08);
+            this.spawnVoidWell(sector, p);
           } else {
             hz.tick = 0.5;
           }
@@ -543,6 +696,7 @@
         cleared: 0,
         waveTotal: 0,
         bossWave: false,
+        bossTypeId: null,
         phase: "intro",
         intermission: C.RIFT.introSeconds,
         score: 0,
@@ -650,6 +804,7 @@
         cleared: 0,
         waveTotal: 0,
         bossWave: false,
+        bossTypeId: null,
         phase: "idle",
         intermission: 0,
         score: 0,
@@ -744,6 +899,14 @@
       return Math.min(C.RIFT.maxEnemies, 2 + Math.ceil(w * 1.2));
     }
 
+    riftBossTypeFor(wave) {
+      const w = Math.max(1, Math.floor(Number(wave) || 1));
+      const slot = Math.max(1, Math.floor(w / C.RIFT.bossEvery));
+      const order = (C.RIFT.bossOrder || ["warden"]).filter((id) => C.NPC_TYPES[id]);
+      if (!order.length) return "warden";
+      return order[(slot - 1) % order.length];
+    }
+
     riftPickEnemyType(wave) {
       const w = Math.max(1, Math.floor(Number(wave) || 1));
       const pool = [
@@ -751,9 +914,12 @@
         { id: "corsair", minWave: 2, weight: 4 },
         { id: "viperion", minWave: 3, weight: 4 },
         { id: "sentinel", minWave: 4, weight: 3.5 },
+        { id: "pyre", minWave: 5, weight: 2.4 },
         { id: "overlord", minWave: 6, weight: 2.5 },
         { id: "lancer", minWave: 7, weight: 2 },
-        { id: "archon", minWave: 9, weight: 1.2 }
+        { id: "wraith", minWave: 8, weight: 1.8 },
+        { id: "archon", minWave: 9, weight: 1.2 },
+        { id: "aegis", minWave: 10, weight: 1.2 }
       ].filter((entry) => w >= entry.minWave && C.NPC_TYPES[entry.id]);
       const total = pool.reduce((sum, entry) => sum + entry.weight, 0);
       let roll = Math.random() * total;
@@ -857,20 +1023,25 @@
       s.rockets.length = 0;
       s.beams.length = 0;
       if (r.bossWave) {
+        const bossTypeId = this.riftBossTypeFor(w);
+        const bossType = C.NPC_TYPES[bossTypeId];
+        r.bossTypeId = bossTypeId;
         const escortCount = Math.min(4, 1 + Math.floor((w - C.RIFT.bossEvery) / C.RIFT.bossEvery));
+        const escorts = bossTypeId === "sovereign" ? ["pyre", "lancer"] : ["lancer", "sentinel"];
         r.waveTotal = 1 + escortCount;
         r.banner = `BOSS WAVE ${w}`;
-        const boss = this.spawnRiftEnemy("warden", w, { boss: true, index: 0, total: r.waveTotal });
+        const boss = this.spawnRiftEnemy(bossTypeId, w, { boss: true, index: 0, total: r.waveTotal });
         for (let i = 0; i < escortCount; i++) {
-          this.spawnRiftEnemy(i % 2 === 0 ? "lancer" : "sentinel", w, {
+          this.spawnRiftEnemy(escorts[i % escorts.length], w, {
             index: i + 1,
             total: r.waveTotal
           });
         }
         if (boss) boss.angle = Math.atan2(s.player.y - boss.y, s.player.x - boss.x);
-        this.toast(`RIFT BOSS · SHARD WARDEN · WAVE ${w}`, "danger");
+        this.toast(`RIFT BOSS · ${bossType ? bossType.name.toUpperCase() : bossTypeId.toUpperCase()} · WAVE ${w}`, "danger");
         this.haptic(60);
       } else {
+        r.bossTypeId = null;
         const count = this.riftWaveCount(w);
         r.waveTotal = count;
         r.banner = `WAVE ${w}`;
@@ -911,10 +1082,9 @@
       r.intermission = C.RIFT.intermissionSeconds;
       this.emitShockwave(p.x, p.y, 14, 120, "#d8a7ff", 0.6);
       this.emitFloater(p.x, p.y - 34, `WAVE ${r.wave} CLEARED · +${bonus} PTS`, "#e9c8ff");
-      this.toast(
-        `RIFT WAVE ${r.wave} CLEARED · +${bonus} SCORE${r.bossWave ? " · WARDEN DOWN" : ""}`,
-        "gold"
-      );
+      const bossType = r.bossWave && r.bossTypeId ? C.NPC_TYPES[r.bossTypeId] : null;
+      const bossDown = r.bossWave ? ` · ${bossType ? bossType.name.toUpperCase() : "BOSS"} DOWN` : "";
+      this.toast(`RIFT WAVE ${r.wave} CLEARED · +${bonus} SCORE${bossDown}`, "gold");
       Audio.missionClaim();
       this.haptic(46);
       this.refreshAchievements();
@@ -943,6 +1113,19 @@
       return C.resolveLoadout(this.state.moduleLoadouts, this.state.activeShipId, this.state.modules);
     }
 
+    getActiveEquipmentItems() {
+      return C.resolveEquipmentLoadout(
+        this.state.equipmentLoadouts,
+        this.state.activeShipId,
+        this.state.equipment
+      );
+    }
+
+    getEquipmentByUid(uid) {
+      const target = Number(uid);
+      return this.state.equipment.find((m) => m.uid === target) || null;
+    }
+
     refreshStatsAfterModuleChange() {
       const p = this.state.player;
       const old = this.state.stats;
@@ -951,10 +1134,192 @@
       this.state.stats = C.computeShipStats(
         this.state.activeShipId,
         this.state.upgrades,
-        this.getActiveModuleItems()
+        this.getActiveModuleItems(),
+        this.getActiveEquipmentItems()
       );
       p.hull = Math.min(this.state.stats.maxHull, Math.max(1, Math.round(this.state.stats.maxHull * hullRatio)));
       p.shield = Math.min(this.state.stats.maxShield, Math.round(this.state.stats.maxShield * shieldRatio));
+    }
+
+    addAetherium(amount) {
+      const add = Math.max(0, Math.floor(Number(amount) || 0));
+      if (add <= 0) return 0;
+      this.state.aetherium = Math.min(999999999, (this.state.aetherium || 0) + add);
+      return add;
+    }
+
+    buyEquipment(equipmentId) {
+      const def = C.EQUIPMENT[equipmentId];
+      if (!def) {
+        Audio.error();
+        return { ok: false, message: "Equipment unavailable." };
+      }
+      if (this.state.equipment.length >= 60) {
+        Audio.error();
+        return { ok: false, message: "Arsenal inventory is full (60/60)." };
+      }
+      const currency = def.currency === "aetherium" ? "aetherium" : "credits";
+      const balance = currency === "aetherium" ? this.state.aetherium : this.state.credits;
+      if (balance < def.price) {
+        Audio.error();
+        const missing = def.price - balance;
+        return {
+          ok: false,
+          message:
+            currency === "aetherium"
+              ? `Need ${missing.toLocaleString("en-US")} more AE for ${def.name}.`
+              : `Need ${missing.toLocaleString("en-US")} more CR for ${def.name}.`
+        };
+      }
+      if (currency === "aetherium") this.state.aetherium -= def.price;
+      else this.state.credits -= def.price;
+      const item = { uid: this.state.nextEquipmentUid++, id: def.id };
+      this.state.equipment.push(item);
+      Audio.purchase();
+      this.haptic(26);
+      this.toast(`EQUIPMENT BOUGHT · ${def.name.toUpperCase()}`, def.rarity === "legendary" ? "gold" : "cyan");
+      this.saveNow();
+      this.notifyHud();
+      return {
+        ok: true,
+        item,
+        message: `Bought ${def.name} for ${def.price.toLocaleString("en-US")} ${currency === "aetherium" ? "AE" : "CR"}.`
+      };
+    }
+
+    equipEquipment(uid) {
+      const item = this.getEquipmentByUid(uid);
+      if (!item) {
+        Audio.error();
+        return { ok: false, message: "Equipment not found." };
+      }
+      const def = C.EQUIPMENT[item.id];
+      if (!def) {
+        Audio.error();
+        return { ok: false, message: "Equipment unavailable." };
+      }
+      const shipId = this.state.activeShipId;
+      const loadout = this.state.equipmentLoadouts[shipId];
+      if (!loadout || !C.EQUIPMENT_SLOT_ORDER.includes(def.slot)) {
+        Audio.error();
+        return { ok: false, message: "This ship cannot mount that equipment." };
+      }
+      for (const sid of C.ALL_SHIP_ORDER) {
+        const row = this.state.equipmentLoadouts[sid];
+        if (!row) continue;
+        for (const slot of C.EQUIPMENT_SLOT_ORDER) {
+          if (row[slot] === item.uid) row[slot] = null;
+        }
+      }
+      loadout[def.slot] = item.uid;
+      this.refreshStatsAfterModuleChange();
+      Audio.ammoSwitch();
+      this.haptic(20);
+      const rar = C.EQUIPMENT_RARITIES[def.rarity] || C.EQUIPMENT_RARITIES.common;
+      this.toast(`EQUIPPED · ${rar.name.toUpperCase()} ${def.name.toUpperCase()}`, "cyan");
+      this.saveNow();
+      this.notifyHud();
+      return {
+        ok: true,
+        message: `${def.name} mounted in ${C.EQUIPMENT_SLOTS[def.slot].name} slot on ${C.SHIPS[shipId].name}.`
+      };
+    }
+
+    unequipEquipment(slot) {
+      const shipId = this.state.activeShipId;
+      const loadout = this.state.equipmentLoadouts[shipId];
+      if (!loadout || !C.EQUIPMENT_SLOT_ORDER.includes(slot)) {
+        Audio.error();
+        return { ok: false, message: "Invalid equipment slot." };
+      }
+      if (loadout[slot] == null) {
+        Audio.error();
+        return { ok: false, message: "That equipment slot is already empty." };
+      }
+      const uid = loadout[slot];
+      const item = this.getEquipmentByUid(uid);
+      const def = item ? C.EQUIPMENT[item.id] : null;
+      loadout[slot] = null;
+      this.refreshStatsAfterModuleChange();
+      Audio.uiClick();
+      this.haptic(14);
+      const message = def
+        ? `${def.name} removed from ${C.SHIPS[shipId].name}'s ${C.EQUIPMENT_SLOTS[slot].label.toLowerCase()} slot.`
+        : "Equipment removed.";
+      this.toast(message.toUpperCase(), "cyan");
+      this.saveNow();
+      this.notifyHud();
+      return { ok: true, message };
+    }
+
+    toggleEquipmentLock(uid) {
+      const item = this.getEquipmentByUid(uid);
+      if (!item) {
+        Audio.error();
+        return { ok: false, message: "Equipment not found." };
+      }
+      const locked = item.locked !== true;
+      if (locked) item.locked = true;
+      else delete item.locked;
+      const def = C.EQUIPMENT[item.id];
+      Audio.uiClick();
+      this.haptic(14);
+      this.saveNow();
+      this.notifyHud();
+      return {
+        ok: true,
+        locked,
+        message: locked
+          ? `${def.name} locked. It cannot be scrapped.`
+          : `${def.name} unlocked.`
+      };
+    }
+
+    scrapEquipment(uid) {
+      const item = this.getEquipmentByUid(uid);
+      if (!item) {
+        Audio.error();
+        return { ok: false, message: "Equipment not found." };
+      }
+      if (item.locked === true) {
+        Audio.error();
+        return { ok: false, message: "Unlock this equipment before scrapping it." };
+      }
+      for (const sid of C.ALL_SHIP_ORDER) {
+        const row = this.state.equipmentLoadouts[sid];
+        if (row && C.EQUIPMENT_SLOT_ORDER.some((slot) => row[slot] === item.uid)) {
+          Audio.error();
+          return { ok: false, message: "Unequip this equipment before scrapping it." };
+        }
+      }
+      const def = C.EQUIPMENT[item.id];
+      const scrap = C.getEquipmentScrapValue(def);
+      if (!def || !scrap) {
+        Audio.error();
+        return { ok: false, message: "Equipment unavailable." };
+      }
+      const idx = this.state.equipment.indexOf(item);
+      if (idx >= 0) this.state.equipment.splice(idx, 1);
+      if (scrap.currency === "aetherium") {
+        this.addAetherium(scrap.amount);
+        Achievements.recordEarned(this.state.career, 0, 0, scrap.amount);
+        Audio.purchase();
+        this.haptic(24);
+        this.toast(`SCRAPPED · +${scrap.amount.toLocaleString("en-US")} AE`, "gold");
+        this.saveNow();
+        this.notifyHud();
+      } else {
+        Audio.purchase();
+        this.haptic(24);
+        this.toast(`SCRAPPED · +${scrap.amount.toLocaleString("en-US")} CR`, "gold");
+        this.addRewards(scrap.amount, 0);
+        this.notifyHud();
+      }
+      return {
+        ok: true,
+        message: `Scrapped ${def.name} for ${scrap.amount.toLocaleString("en-US")} ${scrap.currency === "aetherium" ? "AE" : "CR"}.`,
+        ...(scrap.currency === "aetherium" ? { aetherium: scrap.amount } : { credits: scrap.amount })
+      };
     }
 
     moduleDropChance(typeId) {
@@ -965,8 +1330,13 @@
         sentinel: 0.1,
         lancer: 0.17,
         overlord: 0.22,
+        pyre: 0.27,
         archon: 0.36,
-        warden: 1.0
+        wraith: 0.2,
+        aegis: 0.32,
+        warden: 1.0,
+        sovereign: 1.0,
+        reaper: 1.0
       }[typeId];
       if (!base) return 0;
       const idx = Math.max(0, C.SECTOR_ORDER.indexOf(this.state.sectorId));
@@ -974,15 +1344,16 @@
     }
 
     rollModuleRarity(sectorId, minRarity) {
-      const idx = Math.max(0, C.SECTOR_ORDER.indexOf(sectorId || this.state.sectorId));
+      const idx = Math.max(0, Math.min(5, C.SECTOR_ORDER.indexOf(sectorId || this.state.sectorId)));
       const tables = {
-        common: [68, 58, 46, 34],
-        rare: [24, 29, 33, 36],
-        epic: [7, 11, 17, 23],
-        legendary: [1, 2, 4, 7]
+        common: [68, 58, 46, 33, 29, 24],
+        rare: [24, 29, 33, 36, 34, 34],
+        epic: [7, 11, 17, 22, 24, 25],
+        legendary: [1, 2, 4, 8, 11, 14],
+        mythical: [0, 0, 0, 1, 2, 3]
       };
       const minIdx = minRarity ? Math.max(0, C.MODULE_RARITY_ORDER.indexOf(minRarity)) : 0;
-      const weights = C.MODULE_RARITY_ORDER.map((r, i) => (i < minIdx ? 0 : tables[r][Math.min(3, idx)]));
+      const weights = C.MODULE_RARITY_ORDER.map((r, i) => (i < minIdx ? 0 : tables[r][idx]));
       const total = weights.reduce((a, b) => a + b, 0);
       let roll = Math.random() * total;
       for (let i = 0; i < weights.length; i++) {
@@ -1064,7 +1435,7 @@
       }
       this.haptic(12);
       Achievements.recordOre(this.state.career, ore.type.id);
-      this.trackMissionEvent({ type: "ore", ore: ore.type.id });
+      this.trackMissionEvent({ type: "ore", ore: ore.type.id, sector: this.state.sectorId });
       this.addRewards(ore.type.credits, ore.type.xp);
       this.pushFeedEntry(ore.type.label || ore.type.id.toUpperCase(), "", {
         kind: "ore",
@@ -1161,7 +1532,7 @@
         Audio.error();
         return { ok: false, message: `${C.SHIPS[shipId].name} has ${loadout ? loadout.length : 0} module slots.` };
       }
-      for (const sid of C.SHIP_ORDER) {
+      for (const sid of C.ALL_SHIP_ORDER) {
         const row = this.state.moduleLoadouts[sid];
         if (!Array.isArray(row)) continue;
         for (let i = 0; i < row.length; i++) {
@@ -1208,13 +1579,39 @@
       return { ok: true, message };
     }
 
+    toggleModuleLock(uid) {
+      const item = this.getModuleByUid(uid);
+      if (!item) {
+        Audio.error();
+        return { ok: false, message: "Module not found." };
+      }
+      const locked = item.locked !== true;
+      if (locked) item.locked = true;
+      else delete item.locked;
+      const def = C.MODULES[item.id];
+      const name = def ? def.name : "Module";
+      Audio.uiClick();
+      this.haptic(14);
+      this.saveNow();
+      this.notifyHud();
+      return {
+        ok: true,
+        locked,
+        message: locked ? `${name} locked. Bulk and single scrap will skip it.` : `${name} unlocked.`
+      };
+    }
+
     scrapModule(uid) {
       const item = this.getModuleByUid(uid);
       if (!item) {
         Audio.error();
         return { ok: false, message: "Module not found." };
       }
-      for (const sid of C.SHIP_ORDER) {
+      if (item.locked === true) {
+        Audio.error();
+        return { ok: false, message: "Unlock this module before scrapping it." };
+      }
+      for (const sid of C.ALL_SHIP_ORDER) {
         const row = this.state.moduleLoadouts[sid];
         if (Array.isArray(row) && row.includes(item.uid)) {
           Audio.error();
@@ -1235,6 +1632,65 @@
         ok: true,
         message: `Scrapped ${def.name} (${rar.name}) for ${rar.scrap.toLocaleString("en-US")} CR.`,
         credits: rar.scrap
+      };
+    }
+
+    scrapModulesByRarity(rarityId) {
+      const rar = C.MODULE_RARITIES[rarityId];
+      if (!rar) {
+        Audio.error();
+        return { ok: false, message: "Unknown module rarity." };
+      }
+      const modules = Array.isArray(this.state.modules) ? this.state.modules : [];
+      const equippedUids = new Set();
+      for (const sid of C.ALL_SHIP_ORDER) {
+        const row = this.state.moduleLoadouts[sid];
+        if (Array.isArray(row)) {
+          for (const uid of row) {
+            if (uid != null) equippedUids.add(uid);
+          }
+        }
+      }
+      const rarityItems = modules.filter((item) => item && item.rarity === rarityId);
+      const sellable = rarityItems.filter((item) => !equippedUids.has(item.uid) && item.locked !== true);
+      const keptEquipped = rarityItems.filter((item) => equippedUids.has(item.uid)).length;
+      const keptLocked = rarityItems.filter((item) => !equippedUids.has(item.uid) && item.locked === true).length;
+      if (!sellable.length) {
+        Audio.error();
+        return {
+          ok: false,
+          message: rarityItems.length > 0
+            ? keptLocked > 0
+              ? `All ${rar.name} modules are equipped or locked.`
+              : `All ${rar.name} modules are equipped.`
+            : `No ${rar.name} modules to scrap.`
+        };
+      }
+      const removed = new Set(sellable);
+      this.state.modules = modules.filter((item) => !removed.has(item));
+      const credits = sellable.length * rar.scrap;
+      const kept = keptEquipped + keptLocked;
+      const keptParts = [];
+      if (keptEquipped > 0) keptParts.push(`${keptEquipped} equipped`);
+      if (keptLocked > 0) keptParts.push(`${keptLocked} locked`);
+      const keptNote = kept > 0 ? ` · ${keptParts.join(" + ").toUpperCase()} KEPT` : "";
+      this.addRewards(credits, 0);
+      Audio.purchase();
+      this.haptic(24);
+      this.toast(
+        `SCRAPPED ${sellable.length} ${rar.name.toUpperCase()}${keptNote} · +${credits.toLocaleString("en-US")} CR`,
+        "gold"
+      );
+      this.saveNow();
+      this.notifyHud();
+      return {
+        ok: true,
+        message: `Scrapped ${sellable.length} ${rar.name} module${sellable.length === 1 ? "" : "s"} for ${credits.toLocaleString("en-US")} CR${kept > 0 ? ` (${keptParts.join(", ")} kept).` : "."}`,
+        count: sellable.length,
+        credits,
+        kept,
+        keptEquipped,
+        keptLocked
       };
     }
 
@@ -1282,6 +1738,15 @@
         this.rafId = requestAnimationFrame(tick);
       };
       this.rafId = requestAnimationFrame(tick);
+    }
+
+    setPilotName(name) {
+      const next = C.sanitizePilotName(name);
+      if (this.state.pilotName === next) return next;
+      this.state.pilotName = next;
+      this.saveNow();
+      this.notifyHud();
+      return next;
     }
 
     launch() {
@@ -1368,12 +1833,17 @@
         hitFlash: 0,
         strafeDir: Math.random() < 0.5 ? -1 : 1
       };
+      if (typeId === "wraith") {
+        npc.blinkClock = rand(2.8, 4.2);
+        npc.phaseTimer = 0;
+      }
       if (t.boss) {
         npc.isBoss = true;
         npc.phase = 1;
         npc.phaseFlash = 0;
         npc.salvoClock = rand(4.6, 6.6);
         npc.summonClock = rand(6.5, 9.5);
+        npc.meteorClock = rand(5.5, 7.5);
         npc.fireClock = rand(1.4, 2.2);
       }
       this.state.enemies.push(npc);
@@ -1478,7 +1948,11 @@
       this.emitShockwave(gate.spawnX, gate.spawnY, 16, 120, gate.color, 0.55);
       Audio.jumpWarp();
       this.haptic(45);
-      const dangerSector = nextSector.threat === "HIGH" || nextSector.threat === "EXTREME";
+      const dangerSector =
+        nextSector.threat === "HIGH" ||
+        nextSector.threat === "EXTREME" ||
+        nextSector.threat === "APEX" ||
+        nextSector.threat === "VOID";
       this.toast(`SECTOR ${nextSector.id} · ${nextSector.name.toUpperCase()}`, dangerSector ? "danger" : "cyan");
       Achievements.recordJump(this.state.career, nextSector.id);
       this.trackMissionEvent({ type: "jump", to: nextSector.id });
@@ -1632,10 +2106,11 @@
       return entry;
     }
 
-    addRewards(credits, xp) {
+    addRewards(credits, xp, aetherium) {
       this.state.credits += credits;
       this.state.xp += xp;
-      Achievements.recordEarned(this.state.career, credits, xp);
+      if (aetherium) this.addAetherium(aetherium);
+      Achievements.recordEarned(this.state.career, credits, xp, aetherium);
       const info = C.getLevelInfo(this.state.xp);
       if (info.level > this.state.level) {
         this.state.level = info.level;
@@ -1682,10 +2157,11 @@
         this.state.ammo[aid] = Math.min(999999, (this.state.ammo[aid] || 0) + rw.ammo.qty);
         ammoText = ` · +${rw.ammo.qty} ${C.AMMO_TYPES[aid].label}`;
       }
+      const aeText = rw.aetherium ? ` · +${Math.floor(rw.aetherium).toLocaleString("en-US")} AE` : "";
       Audio.missionClaim();
       this.haptic(40);
-      this.toast(`CONTRACT CLAIMED · +${Math.floor(rw.credits || 0).toLocaleString("en-US")} CR${ammoText}`, "gold");
-      this.addRewards(rw.credits || 0, rw.xp || 0);
+      this.toast(`CONTRACT CLAIMED · +${Math.floor(rw.credits || 0).toLocaleString("en-US")} CR${aeText}${ammoText}`, "gold");
+      this.addRewards(rw.credits || 0, rw.xp || 0, rw.aetherium || 0);
       if (res.nextMission) {
         this.toast(`NEW CONTRACT · ${res.nextMission.title.toUpperCase()}`, "cyan");
       } else if (res.trackComplete) {
@@ -1761,12 +2237,14 @@
         this.state.ammo[aid] = Math.min(999999, (this.state.ammo[aid] || 0) + rw.ammo.qty);
         ammoText = ` · +${rw.ammo.qty} ${C.AMMO_TYPES[aid].label}`;
       }
+      const aeText = rw.aetherium ? ` · +${Math.floor(rw.aetherium).toLocaleString("en-US")} AE` : "";
       Audio.achievementClaim();
       this.haptic(42);
-      this.toast(`ACHIEVEMENT CLAIMED · ${res.achievement.name.toUpperCase()}`, "gold");
-      this.addRewards(rw.credits || 0, rw.xp || 0);
+      this.toast(`ACHIEVEMENT CLAIMED · ${res.achievement.name.toUpperCase()}${aeText}`, "gold");
+      this.addRewards(rw.credits || 0, rw.xp || 0, rw.aetherium || 0);
       if (res.titleUnlocked) {
-        this.toast(`TITLE UNLOCKED · ${res.titleUnlocked}${res.titleEquipped ? " · EQUIPPED" : ""}`, "cyan");
+        const titleTone = C.isMythicalTitle(res.titleUnlocked) ? "mythical" : "cyan";
+        this.toast(`TITLE UNLOCKED · ${res.titleUnlocked}${res.titleEquipped ? " · EQUIPPED" : ""}`, titleTone);
       }
       this.refreshAchievements();
       this.saveNow();
@@ -1806,6 +2284,7 @@
 
     lockTarget(enemy, autoFire) {
       if (this.state.player.dead || !enemy) return;
+      if (this.state.target !== enemy) this.state.autoRocketTimer = 0;
       this.state.target = enemy;
       if (autoFire) this.state.firing = true;
       Audio.lockTarget();
@@ -1816,6 +2295,7 @@
     clearTarget() {
       this.state.target = null;
       this.state.firing = false;
+      this.state.autoRocketTimer = 0;
       this.notifyHud();
     }
 
@@ -1823,8 +2303,9 @@
       if (this.state.player.dead) return;
       const px = this.state.player.x;
       const py = this.state.player.y;
+      const lockRange = (this.state.stats && this.state.stats.lockRange) || C.WORLD.lockRange;
       const candidates = this.state.enemies
-        .filter((e) => dist(px, py, e.x, e.y) <= C.WORLD.lockRange)
+        .filter((e) => dist(px, py, e.x, e.y) <= lockRange)
         .sort((a, b) => dist(px, py, a.x, a.y) - dist(px, py, b.x, b.y));
       if (!candidates.length) {
         Audio.error();
@@ -1847,6 +2328,7 @@
         return;
       }
       this.state.firing = !this.state.firing;
+      this.state.autoRocketTimer = 0;
       Audio.uiClick();
       this.haptic(15);
       this.notifyHud();
@@ -1863,35 +2345,55 @@
       this.notifyHud();
     }
 
-    triggerRocket() {
-      if (this.state.player.dead || this.state.rocketCooldown > 0) return;
+    triggerRocket(auto) {
+      if (this.state.player.dead || this.state.rocketCooldown > 0) return 0;
       const target = this.state.target;
       if (!target) {
+        if (auto) return 0;
         this.lockNearestOrCycle();
-        if (!this.state.target) return;
+        if (!this.state.target) return 0;
       }
       const locked = this.state.target;
-      if (dist(this.state.player.x, this.state.player.y, locked.x, locked.y) > C.WORLD.rocketRange) {
+      const rocketRange = (this.state.stats && this.state.stats.rocketRange) || C.WORLD.rocketRange;
+      if (dist(this.state.player.x, this.state.player.y, locked.x, locked.y) > rocketRange) {
+        if (auto) return 0;
         Audio.error();
         this.toast("TARGET OUT OF ROCKET RANGE", "danger");
-        return;
+        return 0;
       }
-      this.state.rocketCooldown = C.WORLD.rocketCooldown;
-      this.state.rockets.push({
-        x: this.state.player.x,
-        y: this.state.player.y,
-        angle: this.state.player.angle,
-        speed: 470,
-        target: locked,
-        damage: this.state.stats.rocketDamage,
-        life: 3.0
-      });
-      this.state.lastCombatAt = this.state.time;
-      Achievements.recordRocket(this.state.career);
+      const s = this.state;
+      const p = s.player;
+      const count = Math.max(1, Math.floor(s.stats.rocketCount || 1));
+      const cooldown = Number.isFinite(s.stats.rocketCooldown)
+        ? s.stats.rocketCooldown
+        : C.WORLD.rocketCooldown;
+      s.rocketCooldown = cooldown;
+      s.autoRocketTimer = 0;
+
+      // All rockets in the salvo strictly home on the currently locked target.
+      const perp = p.angle + Math.PI / 2;
+      for (let i = 0; i < count; i++) {
+        const side = i - (count - 1) / 2;
+        const offset = count > 1 ? side * 14 : 0;
+        s.rockets.push({
+          x: p.x + Math.cos(perp) * offset,
+          y: p.y + Math.sin(perp) * offset,
+          angle: p.angle + (count > 1 ? side * 0.08 : 0),
+          speed: 470,
+          target: locked,
+          damage: s.stats.rocketDamage,
+          life: 3.0,
+          salvoIndex: i,
+          salvoSize: count
+        });
+        Achievements.recordRocket(s.career);
+      }
+      s.lastCombatAt = s.time;
       Audio.rocketLaunch();
       this.haptic(30);
       this.refreshAchievements();
       this.notifyHud();
+      return count;
     }
 
     returnToBase() {
@@ -1981,9 +2483,10 @@
       let best = null;
       let bestAng = Infinity;
       let bestRange = Infinity;
+      const aimConeRange = (this.state.stats && this.state.stats.aimConeRange) || C.WORLD.aimConeRange;
       for (const e of this.state.enemies) {
         const d = dist(this.state.player.x, this.state.player.y, e.x, e.y);
-        if (d > C.WORLD.aimConeRange) continue;
+        if (d > aimConeRange) continue;
         const a = Math.abs(angleDiff(Math.atan2(e.y - this.state.player.y, e.x - this.state.player.x), this.state.aim.angle));
         if (a <= C.WORLD.aimConeHalfAngle && (a < bestAng - 0.01 || (Math.abs(a - bestAng) <= 0.01 && d < bestRange))) {
           best = e;
@@ -2217,7 +2720,8 @@
       const target = this.state.target;
       if (!target || this.state.player.dead) return;
       const d = dist(this.state.player.x, this.state.player.y, target.x, target.y);
-      if (d > C.WORLD.laserRange) return;
+      const laserRange = (this.state.stats && this.state.stats.laserRange) || C.WORLD.laserRange;
+      if (d > laserRange) return;
 
       const s = this.state;
       let ammo = C.AMMO_TYPES[s.activeAmmoId] || C.AMMO_TYPES[C.DEFAULT_AMMO_ID];
@@ -2329,9 +2833,14 @@
     }
 
     applyDamageToEnemy(e, rawDmg, isRocket, beamColor, source) {
+      if (e.type.id === "wraith" && (e.phaseTimer || 0) > 0) {
+        this.emitFloater(e.x, e.y - e.type.radius, "PHASED", "#c58cff");
+        return;
+      }
       e.lastHit = this.state.time;
       e.hitFlash = 0.1;
       let dmg = Math.max(1, Math.round(rawDmg));
+      if (e.aegisLinked) dmg = Math.max(1, Math.round(dmg * 0.75));
       if (e.isBoss) {
         if ((e.phase || 1) <= 1) dmg = Math.max(1, Math.round(dmg * 0.8));
         else if (e.phase === 2) dmg = Math.max(1, Math.round(dmg * 1.15));
@@ -2379,21 +2888,56 @@
       if (nextPhase <= (e.phase || 1)) return;
       e.phase = nextPhase;
       e.phaseFlash = 0.6;
-      const label = nextPhase === 2 ? "CORE EXPOSED" : "SHARD STORM";
-      this.emitShockwave(e.x, e.y, 24, nextPhase === 2 ? 210 : 260, nextPhase === 2 ? "#ffcf66" : "#ff7b5c", 0.9);
-      this.emitParticles(e.x, e.y, nextPhase === 2 ? 36 : 52, "#9ffbe6", 60, 320, 0.95, 4.4);
-      this.emitParticles(e.x, e.y, 24, nextPhase === 2 ? "#ffd166" : "#ff8a5c", 50, 260, 0.85, 3.8);
+      const reaper = e.type.id === "reaper";
+      const sovereign = e.type.id === "sovereign";
+      const labels = reaper
+        ? ["", "GRAVE VEIL", "RIFT CORE", "VOID COLLAPSE"]
+        : sovereign
+          ? ["", "FURNACE AEGIS", "CORE VENT", "SOLAR OVERDRIVE"]
+          : ["", "CRYSTAL SHELL", "CORE EXPOSED", "SHARD STORM"];
+      const label = labels[nextPhase];
+      const shockColor = reaper
+        ? (nextPhase === 2 ? "#e6d6ff" : "#8a63ff")
+        : sovereign
+          ? (nextPhase === 2 ? "#ffcf66" : "#ff6b3d")
+          : (nextPhase === 2 ? "#ffcf66" : "#ff7b5c");
+      this.emitShockwave(e.x, e.y, 24, nextPhase === 2 ? 210 : 260, shockColor, 0.9);
+      this.emitParticles(e.x, e.y, nextPhase === 2 ? 36 : 52, reaper ? "#d9c2ff" : sovereign ? "#ffd166" : "#9ffbe6", 60, 320, 0.95, 4.4);
+      this.emitParticles(
+        e.x,
+        e.y,
+        24,
+        reaper
+          ? (nextPhase === 2 ? "#b48cff" : "#6d4cff")
+          : sovereign
+            ? (nextPhase === 2 ? "#ffb347" : "#ff7b3d")
+            : (nextPhase === 2 ? "#ffd166" : "#ff8a5c"),
+        50,
+        260,
+        0.85,
+        3.8
+      );
       Audio.explosion(true);
       this.haptic(75);
-      this.toast(`SHARD WARDEN · PHASE ${nextPhase} · ${label}`, "danger");
+      this.toast(`${e.type.name.toUpperCase()} · PHASE ${nextPhase} · ${label}`, "danger");
       if (nextPhase === 2) {
         e.shield = 0;
         e.salvoClock = Math.min(e.salvoClock, 1.6);
+        if (reaper) e.meteorClock = Math.min(e.meteorClock == null ? 4.2 : e.meteorClock, 3.2);
+        else if (sovereign) e.meteorClock = Math.min(e.meteorClock == null ? 4.2 : e.meteorClock, 3.2);
       } else {
         e.shield = 0;
         e.salvoClock = Math.min(e.salvoClock, 1.1);
         e.summonClock = Math.min(e.summonClock, 1.6);
-        this.spawnWardenAdds(e, 3);
+        if (reaper) {
+          e.meteorClock = Math.min(e.meteorClock == null ? 3.6 : e.meteorClock, 2.2);
+          this.spawnReaperAdds(e, 3);
+        } else if (sovereign) {
+          e.meteorClock = Math.min(e.meteorClock == null ? 3.6 : e.meteorClock, 2.2);
+          this.spawnSovereignAdds(e, 3);
+        } else {
+          this.spawnWardenAdds(e, 3);
+        }
       }
       this.notifyHud();
     }
@@ -2401,7 +2945,7 @@
     spawnWardenAdds(e, count) {
       const sector = this.getCurrentSector();
       const inRift = !!(this.state.rift && this.state.rift.active);
-      if (!sector || (sector.id !== "A-4" && !inRift)) return;
+      if (!sector || (!inRift && !(sector.spawnCounts && sector.spawnCounts.warden))) return;
       const room = Math.max(0, (inRift ? 16 : 28) - this.state.enemies.length);
       const total = Math.min(count, room);
       const waveScale = inRift ? this.riftScale(e.riftWave || this.state.rift.wave) : null;
@@ -2444,6 +2988,333 @@
       this.toast("SHARD WARDEN · SHARDS SPLIT", "danger");
     }
 
+    spawnSovereignAdds(e, count) {
+      const sector = this.getCurrentSector();
+      const inRift = !!(this.state.rift && this.state.rift.active);
+      if (!sector || (!inRift && !(sector.spawnCounts && sector.spawnCounts.sovereign))) return;
+      const room = Math.max(0, (inRift ? 16 : 28) - this.state.enemies.length);
+      const total = Math.min(count, room);
+      const waveScale = inRift ? this.riftScale(e.riftWave || this.state.rift.wave) : null;
+      const addWave = inRift ? e.riftWave || this.state.rift.wave : 0;
+      for (let i = 0; i < total; i++) {
+        const typeId = i % 2 === 0 ? "pyre" : "lancer";
+        const t = C.NPC_TYPES[typeId];
+        if (!t) continue;
+        const a = rand(0, Math.PI * 2);
+        const r = rand(90, 150);
+        const x = clamp(e.x + Math.cos(a) * r, 90, C.WORLD.width - 90);
+        const y = clamp(e.y + Math.sin(a) * r, 90, C.WORLD.height - 90);
+        const hull = Math.round(t.hull * 0.7 * (waveScale ? waveScale.hull : 1));
+        const shield = Math.round(t.shield * 0.7 * (waveScale ? waveScale.shield : 1));
+        this.state.enemies.push({
+          id: ++this.npcSerial,
+          type: t,
+          x,
+          y,
+          tx: e.x,
+          ty: e.y,
+          angle: a,
+          hull,
+          maxHull: hull,
+          shield,
+          maxShield: shield,
+          fireClock: rand(0.9, 1.7),
+          lastHit: -99,
+          hitFlash: 0,
+          strafeDir: Math.random() < 0.5 ? -1 : 1,
+          forgeAdd: true,
+          shardling: true,
+          damageMult: waveScale ? waveScale.damage : 0.8,
+          speedMult: waveScale ? waveScale.speed : 0.92,
+          rift: inRift,
+          riftWave: addWave
+        });
+      }
+      this.emitParticles(e.x, e.y, 26, "#ffb347", 70, 280, 0.75, 3.6);
+      this.emitShockwave(e.x, e.y, 18, 150, "#ff8a3d", 0.6);
+      this.toast("FORGE SOVEREIGN · FOUNDRY ESCORT LAUNCHED", "danger");
+    }
+
+    spawnReaperAdds(e, count) {
+      const sector = this.getCurrentSector();
+      const inRift = !!(this.state.rift && this.state.rift.active);
+      if (!sector || (!inRift && !(sector.spawnCounts && sector.spawnCounts.reaper))) return;
+      const room = Math.max(0, (inRift ? 16 : 28) - this.state.enemies.length);
+      const total = Math.min(count, room);
+      const waveScale = inRift ? this.riftScale(e.riftWave || this.state.rift.wave) : null;
+      const addWave = inRift ? e.riftWave || this.state.rift.wave : 0;
+      for (let i = 0; i < total; i++) {
+        const typeId = i % 2 === 0 ? "wraith" : "aegis";
+        const t = C.NPC_TYPES[typeId];
+        if (!t) continue;
+        const a = rand(0, Math.PI * 2);
+        const r = rand(90, 160);
+        const x = clamp(e.x + Math.cos(a) * r, 90, C.WORLD.width - 90);
+        const y = clamp(e.y + Math.sin(a) * r, 90, C.WORLD.height - 90);
+        const hull = Math.round(t.hull * 0.7 * (waveScale ? waveScale.hull : 1));
+        const shield = Math.round(t.shield * 0.7 * (waveScale ? waveScale.shield : 1));
+        const npc = {
+          id: ++this.npcSerial,
+          type: t,
+          x,
+          y,
+          tx: e.x,
+          ty: e.y,
+          angle: a,
+          hull,
+          maxHull: hull,
+          shield,
+          maxShield: shield,
+          fireClock: rand(0.9, 1.7),
+          lastHit: -99,
+          hitFlash: 0,
+          strafeDir: Math.random() < 0.5 ? -1 : 1,
+          voidAdd: true,
+          damageMult: waveScale ? waveScale.damage : 0.86,
+          speedMult: waveScale ? waveScale.speed : 0.96,
+          rift: inRift,
+          riftWave: addWave
+        };
+        if (typeId === "wraith") {
+          npc.blinkClock = rand(2.4, 3.6);
+          npc.phaseTimer = 0;
+        }
+        this.state.enemies.push(npc);
+      }
+      this.emitParticles(e.x, e.y, 26, "#c58cff", 70, 280, 0.75, 3.6);
+      this.emitShockwave(e.x, e.y, 18, 150, "#8a63ff", 0.6);
+      this.toast("VOID REAPER · GRAVE ESCORTS PHASED IN", "danger");
+    }
+
+    fireBossAttack(e, p) {
+      if (e.type.id === "sovereign") this.fireSovereignBossAttack(e, p);
+      else if (e.type.id === "reaper") this.fireReaperBossAttack(e, p);
+      else this.fireWardenBossAttack(e, p);
+    }
+
+    fireReaperBossAttack(e, p) {
+      const phase = e.phase || 1;
+      e.fireClock = phase >= 3 ? 1.55 : phase === 2 ? 1.85 : e.type.fireRate;
+      const dx = p.x - e.x;
+      const dy = p.y - e.y;
+      const d = Math.max(1, Math.hypot(dx, dy));
+      const px = -dy / d;
+      const py = dx / d;
+      const sides = phase === 1 ? [-1, 1] : phase === 2 ? [-1, 0, 1] : [-1.5, -0.5, 0.5, 1.5];
+      const spacing = phase >= 3 ? 30 : 24;
+      const color = phase >= 3 ? "#d9c2ff" : phase === 2 ? "#b48cff" : "#8f6bff";
+      for (const side of sides) {
+        const tx = p.x + px * side * spacing;
+        const ty = p.y + py * side * spacing;
+        this.state.beams.push({
+          x1: e.x,
+          y1: e.y,
+          x2: tx,
+          y2: ty,
+          color,
+          width: side === 0 ? 3.8 : 2.6,
+          life: 0.16,
+          maxLife: 0.16
+        });
+      }
+      Audio.enemyLaser();
+      const scaled = (e.type.damage + (phase >= 2 ? 4 : 0) + (phase >= 3 ? 2 : 0)) * (e.damageMult || 1);
+      this.damagePlayer(Math.max(1, Math.round(scaled)));
+    }
+
+    queueReaperSalvo(e, p, phase) {
+      const baseAngle = Math.atan2(p.y - e.y, p.x - e.x);
+      const color = phase >= 3 ? "#d9c2ff" : phase === 2 ? "#b48cff" : "#8f6bff";
+      if (phase <= 1) {
+        const range = 430;
+        const tx = clamp(e.x + Math.cos(baseAngle) * range, 30, C.WORLD.width - 30);
+        const ty = clamp(e.y + Math.sin(baseAngle) * range, 30, C.WORLD.height - 30);
+        const damage = Math.max(1, Math.round(28 * (e.damageMult || 1)));
+        this.state.telegraphs.push({
+          x1: e.x,
+          y1: e.y,
+          x2: tx,
+          y2: ty,
+          width: 7.2,
+          color,
+          life: 0.95,
+          maxLife: 0.95,
+          damage
+        });
+        this.emitFloater(e.x, e.y - e.type.radius - 16, "VOID LANCE CHARGING", "#b48cff");
+      } else {
+        const range = 380;
+        const offsets =
+          phase >= 3
+            ? [0, Math.PI / 3, (Math.PI * 2) / 3, Math.PI, (Math.PI * 4) / 3, (Math.PI * 5) / 3]
+            : [0, Math.PI / 2, Math.PI, -Math.PI / 2];
+        const damage = Math.max(1, Math.round((phase >= 3 ? 28 : 24) * (e.damageMult || 1)));
+        for (const off of offsets) {
+          const a = baseAngle + off;
+          const tx = clamp(e.x + Math.cos(a) * range, 30, C.WORLD.width - 30);
+          const ty = clamp(e.y + Math.sin(a) * range, 30, C.WORLD.height - 30);
+          this.state.telegraphs.push({
+            x1: e.x,
+            y1: e.y,
+            x2: tx,
+            y2: ty,
+            width: phase >= 3 ? 5.0 : 5.4,
+            color,
+            life: phase >= 3 ? 0.85 : 1.0,
+            maxLife: phase >= 3 ? 0.85 : 1.0,
+            damage
+          });
+        }
+        this.emitFloater(e.x, e.y - e.type.radius - 16, phase >= 3 ? "VOID STAR CHARGING" : "ECLIPSE CROSS CHARGING", color);
+      }
+      Audio.gateReady();
+    }
+
+    queueReaperRifts(e, p, phase) {
+      const count = phase >= 3 ? 4 : 3;
+      const damage = Math.max(1, Math.round((phase >= 3 ? 26 : 22) * (e.damageMult || 1)));
+      for (let i = 0; i < count; i++) {
+        let tx = p.x;
+        let ty = p.y;
+        if (i > 0) {
+          const a = (i / count) * Math.PI * 2 + (e.id || 1) * 0.7;
+          const r = i % 2 === 0 ? rand(72, 100) : rand(110, 150);
+          tx = clamp(p.x + Math.cos(a) * r, 80, C.WORLD.width - 80);
+          ty = clamp(p.y + Math.sin(a) * r, 80, C.WORLD.height - 80);
+        }
+        this.state.telegraphs.push({
+          zone: true,
+          x: tx,
+          y: ty,
+          radius: phase >= 3 ? 58 : 64,
+          color: "#8f6bff",
+          accent: "#e6d6ff",
+          damage,
+          life: 1.05,
+          maxLife: 1.05
+        });
+      }
+      this.emitFloater(e.x, e.y - e.type.radius - 16, "GRAVITY RIFTS INBOUND", "#b48cff");
+      Audio.gateReady();
+    }
+
+    fireSovereignBossAttack(e, p) {
+      const phase = e.phase || 1;
+      e.fireClock = phase >= 3 ? 1.5 : phase === 2 ? 1.8 : e.type.fireRate;
+      const dx = p.x - e.x;
+      const dy = p.y - e.y;
+      const d = Math.max(1, Math.hypot(dx, dy));
+      const px = -dy / d;
+      const py = dx / d;
+      const sides = phase === 1 ? [-1, 1] : phase === 2 ? [-1, 0, 1] : [-1.5, -0.5, 0.5, 1.5];
+      const spacing = phase >= 3 ? 30 : 24;
+      const color = phase >= 3 ? "#ff6b3d" : phase === 2 ? "#ff8a3d" : "#ffb347";
+      for (const side of sides) {
+        const tx = p.x + px * side * spacing;
+        const ty = p.y + py * side * spacing;
+        this.state.beams.push({
+          x1: e.x,
+          y1: e.y,
+          x2: tx,
+          y2: ty,
+          color,
+          width: side === 0 ? 3.8 : 2.6,
+          life: 0.16,
+          maxLife: 0.16
+        });
+      }
+      Audio.enemyLaser();
+      const scaled = (e.type.damage + (phase >= 2 ? 4 : 0) + (phase >= 3 ? 2 : 0)) * (e.damageMult || 1);
+      this.damagePlayer(Math.max(1, Math.round(scaled)));
+    }
+
+    queueSovereignSalvo(e, p, phase) {
+      const baseAngle = Math.atan2(p.y - e.y, p.x - e.x);
+      if (phase <= 1) {
+        const range = 340;
+        const tx = clamp(e.x + Math.cos(baseAngle) * range, 30, C.WORLD.width - 30);
+        const ty = clamp(e.y + Math.sin(baseAngle) * range, 30, C.WORLD.height - 30);
+        const damage = Math.max(1, Math.round(26 * (e.damageMult || 1)));
+        this.state.telegraphs.push({
+          x1: e.x,
+          y1: e.y,
+          x2: tx,
+          y2: ty,
+          width: 6.4,
+          color: "#ffb347",
+          life: 0.95,
+          maxLife: 0.95,
+          damage
+        });
+        this.emitFloater(e.x, e.y - e.type.radius - 16, "SOLAR LANCE CHARGING", "#ffb347");
+      } else {
+        const range = 360;
+        const offsets = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
+        const damage = Math.max(1, Math.round((phase >= 3 ? 28 : 24) * (e.damageMult || 1)));
+        const color = phase >= 3 ? "#ff6b3d" : "#ff8a3d";
+        for (const off of offsets) {
+          const a = baseAngle + off;
+          const tx = clamp(e.x + Math.cos(a) * range, 30, C.WORLD.width - 30);
+          const ty = clamp(e.y + Math.sin(a) * range, 30, C.WORLD.height - 30);
+          this.state.telegraphs.push({
+            x1: e.x,
+            y1: e.y,
+            x2: tx,
+            y2: ty,
+            width: phase >= 3 ? 5.6 : 5.2,
+            color,
+            life: phase >= 3 ? 0.85 : 1.0,
+            maxLife: phase >= 3 ? 0.85 : 1.0,
+            damage
+          });
+        }
+        this.emitFloater(e.x, e.y - e.type.radius - 16, "SOLAR CROSS CHARGING", color);
+      }
+      Audio.gateReady();
+    }
+
+    queueSovereignMeteors(e, p, phase) {
+      const count = phase >= 3 ? 5 : 3;
+      const damage = Math.max(1, Math.round((phase >= 3 ? 22 : 18) * (e.damageMult || 1)));
+      for (let i = 0; i < count; i++) {
+        let tx = p.x;
+        let ty = p.y;
+        if (i > 0) {
+          const a = (i / count) * Math.PI * 2 + (e.id || 1) * 0.7;
+          const r = i % 2 === 0 ? rand(72, 96) : rand(104, 140);
+          tx = clamp(p.x + Math.cos(a) * r, 80, C.WORLD.width - 80);
+          ty = clamp(p.y + Math.sin(a) * r, 80, C.WORLD.height - 80);
+        }
+        this.state.telegraphs.push({
+          zone: true,
+          x: tx,
+          y: ty,
+          radius: phase >= 3 ? 58 : 64,
+          color: "#ff9748",
+          accent: "#ffd166",
+          damage,
+          life: 1.05,
+          maxLife: 1.05
+        });
+      }
+      this.emitFloater(e.x, e.y - e.type.radius - 16, "METEOR RAIN INBOUND", "#ff9748");
+      Audio.gateReady();
+    }
+
+    resolveSovereignZone(tg) {
+      const s = this.state;
+      const p = s.player;
+      this.emitShockwave(tg.x, tg.y, 8, (tg.radius || 60) * 1.6, tg.color || "#ff9748", 0.45);
+      this.emitParticles(tg.x, tg.y, 16, tg.accent || tg.color || "#ffd166", 40, 220, 0.5, 3.2);
+      this.haptic(16);
+      if (!p || p.dead) return;
+      if (s.inSafeZone || s.invulnTimer > 0) return;
+      const hitR = (tg.radius || 60) + s.stats.ship.radius * 0.5;
+      if (dist(p.x, p.y, tg.x, tg.y) <= hitR) {
+        this.damagePlayer(tg.damage || 18);
+      }
+    }
+
     fireWardenBossAttack(e, p) {
       const phase = e.phase || 1;
       e.fireClock = phase >= 3 ? 1.6 : phase === 2 ? 2.0 : e.type.fireRate;
@@ -2471,6 +3342,30 @@
       Audio.enemyLaser();
       const scaled = (e.type.damage + (phase >= 2 ? 4 : 0) + (phase >= 3 ? 2 : 0)) * (e.damageMult || 1);
       this.damagePlayer(Math.max(1, Math.round(scaled)));
+    }
+
+    queuePyreLance(e, p) {
+      const dx = p.x - e.x;
+      const dy = p.y - e.y;
+      const d = Math.max(1, Math.hypot(dx, dy));
+      const range = Math.min(430, Math.max(230, d + 70));
+      const tx = clamp(e.x + (dx / d) * range, 30, C.WORLD.width - 30);
+      const ty = clamp(e.y + (dy / d) * range, 30, C.WORLD.height - 30);
+      const damage = Math.max(1, Math.round(e.type.damage * (e.damageMult || 1)));
+      this.state.telegraphs.push({
+        x1: e.x,
+        y1: e.y,
+        x2: tx,
+        y2: ty,
+        width: 5.2,
+        color: e.type.color,
+        life: 0.9,
+        maxLife: 0.9,
+        damage,
+        overheat: true
+      });
+      this.emitFloater(e.x, e.y - e.type.radius - 16, "SOLAR LANCE CHARGING", "#ffb36b");
+      Audio.gateReady();
     }
 
     queueWardenSalvo(e, p, phase) {
@@ -2511,6 +3406,11 @@
       this.emitParticles(cx, cy, 8, tg.color, 30, 140, 0.35, 2.8);
       if (d <= radius) {
         this.emitShockwave(p.x, p.y, 8, 56, tg.color, 0.35);
+        if (tg.overheat) {
+          this.state.boostTimer = 0;
+          this.state.boostCooldown = Math.max(this.state.boostCooldown, 2.0);
+          this.emitFloater(p.x, p.y - 30, "SYSTEM OVERHEAT", tg.color);
+        }
         this.damagePlayer(tg.damage || 18);
       }
     }
@@ -2527,12 +3427,24 @@
       const sector = this.getCurrentSector();
       const mult = sector.rewardMult;
       const isBoss = !!e.isBoss;
-      const large = isBoss || e.type.id === "sentinel" || e.type.id === "overlord" || e.type.id === "archon" || e.type.id === "lancer";
+      const large =
+        isBoss ||
+        e.type.id === "sentinel" ||
+        e.type.id === "overlord" ||
+        e.type.id === "archon" ||
+        e.type.id === "lancer" ||
+        e.type.id === "pyre" ||
+        e.type.id === "aegis" ||
+        e.type.id === "sovereign" ||
+        e.type.id === "reaper";
       if (isBoss) {
+        const bossCore = e.type.id === "reaper" ? "#d9c2ff" : e.type.id === "sovereign" ? "#ffd166" : "#fff0a8";
+        const bossAccent = e.type.id === "reaper" ? "#7c56ff" : e.type.id === "sovereign" ? "#ff6b3d" : "#ff9a66";
+        const bossShock = e.type.id === "reaper" ? "#b48cff" : e.type.id === "sovereign" ? "#ffb347" : "#9ffbe6";
         this.emitParticles(e.x, e.y, 78, e.type.color, 50, 430, 1.3, 6.4);
-        this.emitParticles(e.x, e.y, 36, "#fff0a8", 50, 320, 0.85, 4.2);
-        this.emitParticles(e.x, e.y, 28, "#ff9a66", 40, 280, 0.9, 3.8);
-        this.emitShockwave(e.x, e.y, 18, 330, "#9ffbe6", 0.95);
+        this.emitParticles(e.x, e.y, 36, bossCore, 50, 320, 0.85, 4.2);
+        this.emitParticles(e.x, e.y, 28, bossAccent, 40, 280, 0.9, 3.8);
+        this.emitShockwave(e.x, e.y, 18, 330, bossShock, 0.95);
         this.emitShockwave(e.x, e.y, 8, 220, "#ffd166", 0.75);
       } else {
         this.emitParticles(e.x, e.y, large ? 36 : 20, e.type.color, 40, large ? 260 : 180, large ? 0.9 : 0.6, large ? 4.8 : 3.2);
@@ -2542,6 +3454,7 @@
 
       Audio.explosion(large);
       this.haptic(isBoss ? 120 : large ? 58 : 28);
+      const baseAe = Math.max(0, Math.floor(Number(e.type.aetherium) || 0));
 
       if (this.state.rift.active) {
         const r = this.state.rift;
@@ -2551,13 +3464,15 @@
         const rewardMult = 1 + Math.min(1.5, (r.wave - 1) * 0.06);
         const cr = Math.max(10, Math.round(e.type.credits * 0.35 * rewardMult));
         const xp = Math.max(10, Math.round(e.type.xp * 0.4 * rewardMult));
+        const ae = baseAe > 0 ? Math.max(1, Math.ceil(baseAe * 0.5)) : 0;
         this.state.kills += 1;
         Achievements.recordKill(this.state.career, e.type.id);
         if (source === "drone") Achievements.recordDroneKill(this.state.career);
         const beatBest = Achievements.recordRiftScore(this.state.career, r.score);
         r.bestScore = this.state.career.riftBestScore;
         if (r.score > r.prevBestScore) r.newBest = true;
-        this.addRewards(cr, xp);
+        this.addRewards(cr, xp, ae);
+        if (ae > 0) this.emitFloater(e.x, e.y - e.type.radius - 20, `+${ae} AE`, "#c58cff");
         this.rollModuleDrop(e);
         this.emitFloater(e.x, e.y - e.type.radius - 8, `+${baseScore} PTS`, isBoss ? "#ffd166" : "#d8a7ff");
         this.pushKillFeed(e.type.name, source || "laser", {
@@ -2574,12 +3489,14 @@
 
       const cr = Math.round(e.type.credits * mult);
       const xp = Math.round(e.type.xp * mult);
+      const ae = baseAe;
       this.state.kills += 1;
       Achievements.recordKill(this.state.career, e.type.id);
       if (source === "drone") Achievements.recordDroneKill(this.state.career);
-      this.addRewards(cr, xp);
+      this.addRewards(cr, xp, ae);
+      if (ae > 0) this.emitFloater(e.x, e.y - e.type.radius - 20, `+${ae} AE`, "#c58cff");
       this.pushKillFeed(e.type.name, source || "laser", {
-        meta: `+${cr} CR · +${xp} XP`,
+        meta: `+${cr} CR · +${xp} XP${ae > 0 ? ` · +${ae} AE` : ""}`,
         boss: isBoss
       });
       this.trackMissionEvent({ type: "kill", enemy: e.type.id, sector: this.state.sectorId });
@@ -2588,12 +3505,22 @@
       const dropCr = Math.round(cr * rand(0.35, 0.62));
       const dropXp = Math.round(xp * rand(0.2, 0.38));
       let bonusAmmo = null;
-      if (e.type.id === "warden") {
+      if (e.type.id === "reaper") {
+        bonusAmmo = { id: "x4", qty: 80 };
+      } else if (e.type.id === "wraith") {
+        bonusAmmo = { id: "sab", qty: 26 };
+      } else if (e.type.id === "aegis") {
+        bonusAmmo = { id: "x4", qty: 28 };
+      } else if (e.type.id === "warden") {
         bonusAmmo = { id: "sab", qty: 110 };
+      } else if (e.type.id === "sovereign") {
+        bonusAmmo = { id: "x3", qty: 90 };
       } else if (e.type.id === "archon") {
         bonusAmmo = { id: "x3", qty: 55 };
       } else if (e.type.id === "lancer") {
         bonusAmmo = { id: "x3", qty: 22 };
+      } else if (e.type.id === "pyre") {
+        bonusAmmo = { id: "x3", qty: 30 };
       } else if (e.type.id === "overlord") {
         bonusAmmo = { id: Math.random() < 0.55 ? "x3" : "sab", qty: 28 };
       } else if (e.type.id === "sentinel" || e.type.id === "viperion") {
@@ -2607,12 +3534,34 @@
       if (isBoss) {
         this.spawnCargo(e.x + rand(-60, 60), e.y + rand(-60, 60), Math.round(cr * 0.45), Math.round(xp * 0.3), { id: "x3", qty: 70 });
         this.spawnCargo(e.x + rand(-60, 60), e.y + rand(-60, 60), Math.round(cr * 0.3), Math.round(xp * 0.2), { id: "sab", qty: 45 });
+        if (e.type.id === "sovereign") {
+          this.spawnCargo(e.x + rand(-60, 60), e.y + rand(-60, 60), Math.round(cr * 0.24), Math.round(xp * 0.16), { id: "sab", qty: 60 });
+        } else if (e.type.id === "reaper") {
+          this.spawnCargo(e.x + rand(-60, 60), e.y + rand(-60, 60), Math.round(cr * 0.24), Math.round(xp * 0.16), { id: "x4", qty: 60 });
+        }
       }
 
-      if (e.type.id === "warden") {
+      if (e.type.id === "reaper") {
+        for (let i = 0; i < 5; i++) this.spawnOre("solarite", e.x, e.y);
+        for (let i = 0; i < 2; i++) this.spawnOre("nova", e.x, e.y);
+        this.spawnOre("cyan", e.x, e.y);
+      } else if (e.type.id === "wraith") {
+        this.spawnOre("solarite", e.x, e.y);
+        this.spawnOre("nova", e.x, e.y);
+      } else if (e.type.id === "aegis") {
+        this.spawnOre("solarite", e.x, e.y);
+        this.spawnOre("solarite", e.x, e.y);
+        this.spawnOre("cyan", e.x, e.y);
+      } else if (e.type.id === "warden") {
         for (let i = 0; i < 2; i++) this.spawnOre("solarite", e.x, e.y);
         for (let i = 0; i < 2; i++) this.spawnOre("nova", e.x, e.y);
+      } else if (e.type.id === "sovereign") {
+        for (let i = 0; i < 4; i++) this.spawnOre("solarite", e.x, e.y);
+        for (let i = 0; i < 2; i++) this.spawnOre("nova", e.x, e.y);
       } else if (e.type.id === "lancer") {
+        this.spawnOre("nova", e.x, e.y);
+      } else if (e.type.id === "pyre") {
+        this.spawnOre("solarite", e.x, e.y);
         this.spawnOre("nova", e.x, e.y);
       } else if (e.type.id === "overlord") {
         this.spawnOre("nova", e.x, e.y);
@@ -2629,13 +3578,17 @@
       const epoch = this.sectorEpoch;
       const typeId = e.type.id;
       if (isBoss) {
+        const bossTypeId = e.type.id;
+        const bossName = e.type.name.toUpperCase();
         setTimeout(() => {
+          if (this.state.rift && this.state.rift.active) return;
           if (this.sectorEpoch !== epoch) return;
-          if (this.state.sectorId !== "A-4") return;
+          const currentSector = C.getSector(this.state.sectorId);
+          if (!currentSector || !(currentSector.spawnCounts && currentSector.spawnCounts[bossTypeId])) return;
           if (this.state.enemies.some((n) => n.isBoss)) return;
-          const boss = this.spawnNpc("warden", true);
+          const boss = this.spawnNpc(bossTypeId, true);
           if (boss && this.state.mode === "playing") {
-            this.toast("SHARD WARDEN REFORMED · PHASE 1", "danger");
+            this.toast(`${bossName} REFORMED · PHASE 1`, "danger");
             this.haptic(50);
           }
         }, 12000);
@@ -2688,7 +3641,8 @@
       this.state.lastDamageAt = this.state.time;
       this.state.lastCombatAt = this.state.time;
 
-      let remain = amount;
+      const reduction = clamp(Number(this.state.stats && this.state.stats.damageReduction) || 0, 0, 0.9);
+      let remain = Math.max(1, Math.round(Number(amount) * (1 - reduction)));
       const absorbed = Math.min(this.state.player.shield, remain);
       this.state.player.shield -= absorbed;
       remain -= absorbed;
@@ -2766,11 +3720,16 @@
       const ship = C.SHIPS[shipId];
       if (!ship) return { ok: false, message: "Ship unavailable." };
       if (this.state.ownedShipIds.includes(shipId)) return { ok: false, message: `${ship.name} is already in your fleet.` };
-      if (this.state.credits < ship.price) {
+      const useAetherium = ship.currency === "aetherium";
+      const balance = useAetherium ? this.state.aetherium || 0 : this.state.credits;
+      const currencyCode = useAetherium ? "AE" : "CR";
+      if (balance < ship.price) {
         Audio.error();
-        return { ok: false, message: `Need ${(ship.price - this.state.credits).toLocaleString("en-US")} more CR for ${ship.name}.` };
+        const missing = (ship.price - balance).toLocaleString("en-US");
+        return { ok: false, message: `Need ${missing} more ${currencyCode} for ${ship.name}.` };
       }
-      this.state.credits -= ship.price;
+      if (useAetherium) this.state.aetherium -= ship.price;
+      else this.state.credits -= ship.price;
       this.state.ownedShipIds.push(shipId);
       Achievements.recordShipBought(this.state.career);
       Audio.purchase();
@@ -2778,7 +3737,10 @@
       this.saveNow();
       this.refreshAchievements();
       this.notifyHud();
-      return { ok: true, message: `${ship.name} acquired! Tap EQUIP to fly it.` };
+      return {
+        ok: true,
+        message: `${ship.name} acquired for ${ship.price.toLocaleString("en-US")} ${currencyCode}! Tap EQUIP to fly it.`
+      };
     }
 
     equipShip(shipId) {
@@ -2790,7 +3752,8 @@
       this.state.stats = C.computeShipStats(
         shipId,
         this.state.upgrades,
-        C.resolveLoadout(this.state.moduleLoadouts, shipId, this.state.modules)
+        C.resolveLoadout(this.state.moduleLoadouts, shipId, this.state.modules),
+        C.resolveEquipmentLoadout(this.state.equipmentLoadouts, shipId, this.state.equipment)
       );
       this.state.player.hull = Math.round(this.state.stats.maxHull * hullRatio);
       this.state.player.shield = Math.round(this.state.stats.maxShield * shieldRatio);
@@ -2815,18 +3778,28 @@
           return { ok: false, message: `Requires ${reqDef.name} LVL 1.` };
         }
       }
-      const cost = C.getUpgradeCost(upgradeId, cur);
-      if (this.state.credits < cost) {
+      const costInfo = C.getUpgradeCostInfo(upgradeId, cur);
+      if (!costInfo) return { ok: false, message: `${def.name} is at max level.` };
+      const useAe = costInfo.currency === "aetherium";
+      const balance = useAe ? this.state.aetherium || 0 : this.state.credits;
+      if (balance < costInfo.amount) {
         Audio.error();
-        return { ok: false, message: `Need ${(cost - this.state.credits).toLocaleString("en-US")} more CR.` };
+        const missing = (costInfo.amount - balance).toLocaleString("en-US");
+        return { ok: false, message: `Need ${missing} more ${costInfo.code}.` };
       }
-      this.state.credits -= cost;
+      if (useAe) this.state.aetherium -= costInfo.amount;
+      else this.state.credits -= costInfo.amount;
       this.state.upgrades[upgradeId] = cur + 1;
       Achievements.recordUpgradeBought(this.state.career);
 
       const hullRatio = clamp(this.state.player.hull / this.state.stats.maxHull, 0, 1);
       const shieldRatio = clamp(this.state.player.shield / this.state.stats.maxShield, 0, 1);
-      this.state.stats = C.computeShipStats(this.state.activeShipId, this.state.upgrades, this.getActiveModuleItems());
+      this.state.stats = C.computeShipStats(
+        this.state.activeShipId,
+        this.state.upgrades,
+        this.getActiveModuleItems(),
+        this.getActiveEquipmentItems()
+      );
       this.state.player.hull = Math.min(this.state.stats.maxHull, Math.round(this.state.stats.maxHull * Math.max(hullRatio, upgradeId === "hull" ? 1 : hullRatio)));
       this.state.player.shield = Math.min(this.state.stats.maxShield, Math.round(this.state.stats.maxShield * Math.max(shieldRatio, upgradeId === "shield" ? 1 : shieldRatio)));
       if (upgradeId === "drone") this.resetDronePosition();
@@ -2836,16 +3809,38 @@
       this.saveNow();
       this.refreshAchievements();
       this.notifyHud();
-      return { ok: true, message: `${def.name} upgraded to LVL ${cur + 1}!` };
+      return {
+        ok: true,
+        message: `${def.name} upgraded to LVL ${cur + 1}!`,
+        currency: costInfo.currency,
+        cost: costInfo.amount
+      };
     }
 
     toggleAudio() {
       this.state.settings.audio = !this.state.settings.audio;
+      if (this.state.settings.audio && !(this.state.settings.audioVolume > 0)) {
+        this.state.settings.audioVolume = 100;
+        Audio.setVolume(100);
+      }
       Audio.setEnabled(this.state.settings.audio);
       if (this.state.settings.audio) Audio.uiClick();
       this.saveNow();
       this.notifyHud();
       return this.state.settings.audio;
+    }
+
+    setAudioVolume(percent, playPreview) {
+      const n = Number(percent);
+      const clamped = Number.isFinite(n) ? Math.round(clamp(n, 0, 100)) : 100;
+      this.state.settings.audioVolume = clamped;
+      this.state.settings.audio = clamped > 0;
+      Audio.setVolume(clamped);
+      Audio.setEnabled(this.state.settings.audio);
+      if (playPreview && clamped > 0) Audio.uiClick();
+      this.saveNow();
+      this.notifyHud();
+      return clamped;
     }
 
     toggleHaptics() {
@@ -3092,16 +4087,45 @@
         }
       }
 
+      const stats = s.stats || {};
+      const lockRange = stats.lockRange || C.WORLD.lockRange;
+      const laserRange = stats.laserRange || C.WORLD.laserRange;
+      const rocketRange = stats.rocketRange || C.WORLD.rocketRange;
       if (s.target) {
         const d = dist(p.x, p.y, s.target.x, s.target.y);
-        if (d > C.WORLD.lockRange || !s.enemies.includes(s.target)) {
+        if (d > lockRange || !s.enemies.includes(s.target)) {
           this.clearTarget();
-        } else if (s.firing && !p.dead && d <= C.WORLD.laserRange) {
+        } else if (s.firing && !p.dead && d <= laserRange) {
           s.fireClock -= dt;
           if (s.fireClock <= 0) {
             s.fireClock = s.stats.fireInterval || C.WORLD.fireInterval;
             this.firePlayerLaser();
           }
+        }
+      }
+
+      if (s.stats.autoRocketActive) {
+        const target = s.target;
+        let eligible = false;
+        if (
+          target &&
+          s.enemies.includes(target) &&
+          s.firing &&
+          !p.dead &&
+          !s.inSafeZone &&
+          s.rocketCooldown <= 0
+        ) {
+          const d = dist(p.x, p.y, target.x, target.y);
+          eligible = d <= rocketRange && d <= laserRange;
+        }
+        if (eligible) {
+          s.autoRocketTimer = (s.autoRocketTimer || 0) + dt;
+          if (s.autoRocketTimer >= s.stats.autoRocketDelay) {
+            s.autoRocketTimer = 0;
+            this.triggerRocket(true);
+          }
+        } else {
+          s.autoRocketTimer = 0;
         }
       }
 
@@ -3115,11 +4139,52 @@
       this.updateDrone(dt);
       this.updateHazards(dt);
 
+      for (const e of s.enemies) e.aegisLinked = false;
+      for (const e of s.enemies) {
+        if (e.type.id !== "aegis") continue;
+        let links = 0;
+        for (const ally of s.enemies) {
+          if (ally === e || ally.type.id === "aegis") continue;
+          if (dist(e.x, e.y, ally.x, ally.y) <= 400) {
+            ally.aegisLinked = true;
+            links += 1;
+            if (s.time - ally.lastHit > 2.5 && ally.shield < ally.maxShield) {
+              ally.shield = Math.min(ally.maxShield, ally.shield + ally.maxShield * 0.045 * dt);
+            }
+          }
+        }
+        e.aegisLinks = links;
+      }
       for (const e of s.enemies) {
         e.hitFlash = Math.max(0, e.hitFlash - dt);
         if (e.isBoss) e.phaseFlash = Math.max(0, (e.phaseFlash || 0) - dt);
         if (s.time - e.lastHit > 5.0 && e.shield < e.maxShield && !(e.isBoss && e.phase >= 2)) {
           e.shield = Math.min(e.maxShield, e.shield + e.maxShield * (e.isBoss ? 0.055 : 0.04) * dt);
+        }
+        if (e.type.id === "wraith") {
+          if ((e.phaseTimer || 0) > 0) {
+            e.phaseTimer -= dt;
+            if (e.phaseTimer <= 0) {
+              e.phaseTimer = 0;
+              e.fireClock = Math.min(e.fireClock, 0.35);
+              this.emitShockwave(e.x, e.y, 6, 46, "#c58cff", 0.35);
+              this.emitParticles(e.x, e.y, 8, "#e6d6ff", 30, 120, 0.4, 2.4);
+            }
+          } else if (!p.dead && !s.inSafeZone) {
+            e.blinkClock = (e.blinkClock == null ? 3.2 : e.blinkClock) - dt;
+            if (e.blinkClock <= 0) {
+              e.blinkClock = rand(3.6, 5.2);
+              e.phaseTimer = 1.25;
+              const ang = Math.atan2(p.y - e.y, p.x - e.x) + rand(-0.9, 0.9);
+              const r = rand(150, 235);
+              e.x = clamp(p.x - Math.cos(ang) * r, 90, C.WORLD.width - 90);
+              e.y = clamp(p.y - Math.sin(ang) * r, 90, C.WORLD.height - 90);
+              e.tx = e.x;
+              e.ty = e.y;
+              this.emitShockwave(e.x, e.y, 5, 44, "#c58cff", 0.35);
+              this.emitParticles(e.x, e.y, 10, "#c58cff", 40, 160, 0.5, 2.8);
+            }
+          }
         }
         e.fireClock -= dt;
         const dToP = dist(e.x, e.y, p.x, p.y);
@@ -3142,7 +4207,12 @@
 
           if (dToP <= e.type.attackRange && e.fireClock <= 0) {
             if (e.isBoss) {
-              this.fireWardenBossAttack(e, p);
+              this.fireBossAttack(e, p);
+            } else if (e.type.id === "wraith" && (e.phaseTimer || 0) > 0) {
+              e.fireClock = 0.2;
+            } else if (e.type.id === "pyre") {
+              e.fireClock = e.type.fireRate;
+              this.queuePyreLance(e, p);
             } else {
               e.fireClock = e.type.fireRate;
               this.state.beams.push({
@@ -3160,13 +4230,49 @@
             }
           }
           if (e.isBoss) {
+            const phase = e.phase || 1;
+            const sovereignBoss = e.type.id === "sovereign";
+            const reaperBoss = e.type.id === "reaper";
             e.salvoClock = (e.salvoClock == null ? 4.6 : e.salvoClock) - dt;
             if (e.salvoClock <= 0) {
-              const phase = e.phase || 1;
-              e.salvoClock = phase >= 3 ? 4.6 : phase === 2 ? 6.0 : 8.5;
-              this.queueWardenSalvo(e, p, phase);
+              if (reaperBoss) {
+                e.salvoClock = phase >= 3 ? 4.2 : phase === 2 ? 5.4 : 7.2;
+                this.queueReaperSalvo(e, p, phase);
+              } else if (sovereignBoss) {
+                e.salvoClock = phase >= 3 ? 4.4 : phase === 2 ? 5.8 : 7.6;
+                this.queueSovereignSalvo(e, p, phase);
+              } else {
+                e.salvoClock = phase >= 3 ? 4.6 : phase === 2 ? 6.0 : 8.5;
+                this.queueWardenSalvo(e, p, phase);
+              }
             }
-            if ((e.phase || 1) >= 3) {
+            if (reaperBoss) {
+              if (phase >= 2) {
+                e.meteorClock = (e.meteorClock == null ? 5.5 : e.meteorClock) - dt;
+                if (e.meteorClock <= 0) {
+                  e.meteorClock = phase >= 3 ? 7.0 : 8.8;
+                  this.queueReaperRifts(e, p, phase);
+                }
+                e.summonClock = (e.summonClock == null ? 6.5 : e.summonClock) - dt;
+                if (e.summonClock <= 0) {
+                  e.summonClock = 12.5;
+                  this.spawnReaperAdds(e, phase >= 3 ? 2 : 1);
+                }
+              }
+            } else if (sovereignBoss) {
+              if (phase >= 2) {
+                e.meteorClock = (e.meteorClock == null ? 5.5 : e.meteorClock) - dt;
+                if (e.meteorClock <= 0) {
+                  e.meteorClock = phase >= 3 ? 7.2 : 9.0;
+                  this.queueSovereignMeteors(e, p, phase);
+                }
+                e.summonClock = (e.summonClock == null ? 6.5 : e.summonClock) - dt;
+                if (e.summonClock <= 0) {
+                  e.summonClock = 13.0;
+                  this.spawnSovereignAdds(e, phase >= 3 ? 2 : 1);
+                }
+              }
+            } else if (phase >= 3) {
               e.summonClock = (e.summonClock == null ? 7 : e.summonClock) - dt;
               if (e.summonClock <= 0) {
                 e.summonClock = 9.5;
@@ -3191,7 +4297,7 @@
         }
 
         const moveMult = e.isBoss ? ((e.phase || 1) >= 3 ? 1.3 : e.phase === 2 ? 1.14 : 0.92) : 1;
-        const speedMult = e.speedMult || 1;
+        const speedMult = (e.speedMult || 1) * (e.type.id === "wraith" && (e.phaseTimer || 0) > 0 ? 1.7 : 1);
         e.x = clamp(e.x + dx * e.type.speed * moveMult * speedMult * dt, 70, C.WORLD.width - 70);
         e.y = clamp(e.y + dy * e.type.speed * moveMult * speedMult * dt, 70, C.WORLD.height - 70);
 
@@ -3303,6 +4409,10 @@
         tg.life -= dt;
         if (tg.life <= 0) {
           s.telegraphs.splice(i, 1);
+          if (tg.zone) {
+            this.resolveSovereignZone(tg);
+            continue;
+          }
           s.beams.push({
             x1: tg.x1,
             y1: tg.y1,
@@ -3417,8 +4527,10 @@
       return Storage.save({
         sectorId: origin ? origin.sectorId : s.sectorId,
         credits: s.credits,
+        aetherium: s.aetherium,
         xp: s.xp,
         kills: s.kills,
+        pilotName: s.pilotName,
         activeShipId: s.activeShipId,
         ownedShipIds: s.ownedShipIds,
         activeAmmoId: s.activeAmmoId,
@@ -3428,6 +4540,9 @@
         modules: s.modules,
         moduleLoadouts: s.moduleLoadouts,
         nextModuleUid: s.nextModuleUid,
+        equipment: s.equipment,
+        equipmentLoadouts: s.equipmentLoadouts,
+        nextEquipmentUid: s.nextEquipmentUid,
         missions: s.missions,
         stats: s.career,
         achievements: s.achievements,
